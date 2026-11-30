@@ -7,7 +7,8 @@ exemplare trebuie să fie identice; sincronizarea lor se verifică la fel ca la
 De ce e un contract și nu o notă de implementare: serverul calculează metricile,
 agentul furnizează intrările. O definiție care diferă între cele două produce
 cifre care par corecte și nu descriu nimic. Documentul acesta e sursa
-autoritativă; `app/services/disclosure_metrics.py` e implementarea.
+autoritativă; `app/services/disclosure_metrics.py` e implementarea. Cum
+funcționează protocolul pe care îl măsoară e în `PROTOCOL.md`.
 
 **Regula de aur:** o metrică se definește înainte să existe mecanismul pe care
 îl măsoară. Precedentul e `file_size`, impus prin contract cu doi pași înainte
@@ -29,14 +30,14 @@ citită drept rezultat.
 | Secțiune | Stadiu |
 |---|---|
 | §1–§2.2 octetul divulgat, numitorul, golurile, concentrarea | livrat; cifra în `GET /api/metrics/disclosure` |
-| §3.1 costul marginal per endpoint | definit; măsurătoarea pe parc (etapa 2.5) nu s-a făcut |
+| §3.1 costul marginal per endpoint | măsurat la T0 pe cinci endpoint-uri (rularea `masuratoare-2.5-parc-esalonat-r2`, 23–24 noiembrie 2026); peste T0 nu există încă trepte |
 | §3.2 mediana și p95 per fișier | definit; plicul per eveniment e consemnat, dar distribuția nu se calculează nicăieri |
 | §3.3 media și raportul agregat | raportul agregat livrat (`ratio`); media per endpoint nu se publică separat |
 | §3.4 atribuirea pe trepte | livrat, cu o singură treaptă existentă, T0 |
 | §3.5 dispoziția de la T0 | livrat (P2.3) |
 | §3.6 prevalența în parc | livrat (P2.4) |
 | §3.7 banda minimă la T0 | livrat (P2.6), fără escaladare reală |
-| §4 oracolul, categoriile, frontiera | definit; niciun motor de analiză nu există încă |
+| §4 oracolul, categoriile, frontiera | definit; motorul e proiectat în `PROTOCOL.md` §3 și nu există încă în cod |
 | §5 rata de detecție | definit; depinde de oracol |
 | §6 costul observației | `settle_wait_ms` și `hash_duration_ms` livrate; latența per treaptă nu există fără trepte |
 | §7 precizia numărătorului | livrat (pașii 1.3a, 1.3b), cu stadiul la §7.5 |
@@ -535,7 +536,11 @@ orice cod T1:
 - **Criteriul 1, trivialitatea:** afirmația e trivială dacă ajung la T2 mai
   puțin de **100** de conținuturi distincte. Pragul e un număr, nu un procent,
   din același motiv ca la §4.3: sub 100 de cazuri nu se poate susține nimic util
-  despre felul în care decide banda.
+  despre felul în care decide banda. **Precizare din 30 noiembrie 2026**,
+  înaintea oricărui rezultat T1: „ajung la T2" înseamnă „trec de T1", adică nu
+  se închid la T0 sau la T1, indiferent dacă treapta următoare e T2 sau, sărită,
+  T3 (`PROTOCOL.md` §4.4). Pragul nu se schimbă; se precizează unitatea, ca
+  criteriul să rămână judecabil și dacă T2 nu se implementează.
 - **Criteriul 5, abținerea:** protocolul e inutilizabil dacă se abține pe mai
   mult de **10%** din conținuturile corpusului, adică pe peste 149 din 1494. Se
   raportează și ca fracțiune din conținuturile escaladate. Valoarea e o
@@ -564,13 +569,17 @@ celor 330 de mostre; `close_known` = plasările celor 575 de conținuturi din RD
 ### 4.1 Oracolul
 
 **Definiție.** Verdictul produs de **același motor de analiză** alimentat cu
-fișierul integral, adică sistemul rulat în modul `always_upload`.
+fișierul integral. Vocabularul lui e `malițios`, `nedetectat`, `analysis_failed`
+(`PROTOCOL.md` §1, §3.2).
 
-**Unde rulează.** Modul `always_upload` rulează **pe endpoint**, nu pe server.
-Prin proiectare rulesetul coboară pe endpoint (§L2.8), deci același motor poate fi
-alimentat cu fișierul integral acolo unde fișierul se află; peste fir trece doar
-verdictul. Azi niciun motor de analiză nu există în cod, nici pe agent, nici pe
-server: oracolul e o cerință de montaj, nu un mecanism livrat.
+**Unde se calculează** (amendat pe 30 noiembrie 2026). **O dată pe amprentă,
+acolo unde stă fișierul**; pentru corpus, pe gazda care îl ține. Verdictul e
+legat de conținut, deci locul nu schimbă rezultatul, iar un test de invarianță
+verifică asta (`PROTOCOL.md` §3.6). Varianta de dinainte, modul `always_upload`
+rulat pe endpoint, ar fi cerut motorul complet pe agent, exact ce exclude
+plafonul lui T1. Oracolul e doar analiza conținutului: reputația nu intră în el.
+Azi niciun motor de analiză nu există în cod: oracolul e o cerință de montaj, nu
+un mecanism livrat.
 
 Precizarea nu e detaliu de implementare, e precondiție de montaj. Un oracol
 calculat pe server ar cere ca fiecare fișier din corpus să ajungă acolo:
@@ -582,9 +591,9 @@ definit mai sus e contrafactual — „ce *ar fi* părăsit endpoint-ul" — dec
 mișcă niciun octet; oracolul e o rulare adevărată și i-ar mișca pe toți.
 Definiții care sună la fel, cost care diferă cu 130 GB.
 
-Consecința pentru corpus: fișierele nu trebuie să fie rezidente simultan pe
-endpoint — lotul în lucru îi ajunge oracolului la fel ca protocolului, fiindcă
-amândouă citesc același fișier în aceeași trecere.
+Consecința pentru corpus: oracolul se calculează o singură dată, pe cele 1494 de
+conținuturi, nu pe cele 5784 de plasări, și se pre-înregistrează înaintea
+oricărei rulări de protocol, cu versiunea motorului și amprenta rulesetului.
 
 Oracolul **nu** e eticheta reală. Poate greși. Tocmai de aceea afirmația din
 §L2.4 e independentă de calitatea rulesetului: orice divergență e, prin
@@ -601,9 +610,15 @@ Pentru fiecare fișier din corpus, exact una dintre:
 | Categorie | Înțeles |
 |---|---|
 | `acord` | protocolul și oracolul spun același lucru |
-| `ratare` | oracolul spune malițios, protocolul spune curat |
-| `alarmă` | oracolul spune curat, protocolul spune malițios |
-| `abținere` | protocolul a epuizat plafonul de divulgare fără verdict |
+| `ratare` | oracolul spune malițios, protocolul spune nedetectat |
+| `alarmă` | oracolul spune nedetectat, protocolul spune malițios |
+| `abținere` | protocolul a epuizat plafonul de divulgare fără verdict (`nedecis_sub_politica`, `PROTOCOL.md` §5.1) |
+| `eșec tehnic` | protocolul n-a putut obține dovada: fișierul a dispărut sau s-a schimbat, ori niciun agent n-a mai răspuns (`nedecis_tehnic`) |
+
+**Eșecul tehnic are și el coloană proprie** (30 noiembrie 2026). Nu e o
+abținere: protocolul n-a ales să se oprească, a fost oprit de lume. Adunat la
+abțineri, ar împinge criteriul 5 cu o cauză care nu ține de bandă; ignorat, ar
+ascunde fișiere fără niciun verdict. Se raportează separat, cu cauzele.
 
 **Divergența nu se raportează niciodată ca scalar.** „3% divergență" ascunde
 dacă e vorba de malware ratat sau de timp de analist irosit, iar cele două nu se
