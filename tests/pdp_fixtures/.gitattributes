@@ -1,0 +1,5 @@
+# Fixture-urile pdp se compară octet cu octet cu vectorii din
+# expected_vectors.json, pe Windows și pe Linux. Cu core.autocrlf=true, git ar
+# scoate scripturile și html-urile cu CRLF pe Windows și cu LF pe Linux, deci
+# vectori diferiți pentru același fișier comis. Aici nu se convertește nimic.
+* -text

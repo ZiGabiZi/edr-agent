@@ -7,3 +7,21 @@ certifi==2026.6.17
 charset-normalizer==3.4.9
 idna==3.18
 urllib3==2.7.0
+
+# pdp/, extractorul T1 comun cu edr-server (Etapa 4, pasii 4.4 si 4.5).
+# Aceleasi versiuni si pe server: vectorul si semnatura trebuie sa iasa identic.
+pefile==2024.8.26
+olefile==0.47
+signify[msi]==0.9.3
+# Lista de certificate de incredere, inghetata la ultimul release dinaintea
+# corpusului (31 august 2026); e o data, nu cod.
+mscerts==2026.8.28
+
+# Tranzitive ale lui signify
+asn1crypto==1.5.1
+certvalidator==0.11.1
+typing_extensions==4.16.0
+# oscrypto la commit, nu 1.3.0 de pe PyPI: 1.3.0 nu recunoaste OpenSSL 3.0.13
+# de pe VM. Pachetul construit se numeste tot 1.3.0, deci se fixeaza dupa
+# sursa, cu amprenta arhivei verificata de pip.
+oscrypto @ https://github.com/wbond/oscrypto/archive/76bfdcb7285d856c44f8d0fbafe0ecca1c6d2f8b.zip#sha256=0487384201929932548ad3da31fd65f12de1df86288aa50533b7efd96ae76b53
