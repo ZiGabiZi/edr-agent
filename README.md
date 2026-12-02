@@ -3,28 +3,80 @@
 Agentul care rulează pe endpoint și decide **ce anume merită să părăsească
 mașina**.
 
-Trimite amprente SHA-256 și metadate, niciodată conținut de fișier. Pe prima
-măsurare, din 25–26 august 2026 — 444 de fișiere sintetice, 143,1 MiB — asta a
-însemnat 264 KB în loc de 143 MB, adică de aproximativ 567 de ori mai puțin.
-Cifra e calculată de [edr-server](https://github.com/ZiGabiZi/edr-server), care
-primește datele și contabilizează raportul, și e a definiției metricii de
-atunci: n-a fost recalculată de când numărătorul se măsoară pe fir, iar
-numitorul include și plicul.
+Un EDR obișnuit are de ales între două extreme: urcă fișierele pe server, cu
+tot ce conțin, sau trimite doar amprente și nu vede nimic din ce nu cunoaște
+deja. Proiectul acesta propune o cale la mijloc, **divulgarea progresivă**:
+endpoint-ul trimite întâi amprenta, iar serverul cere mai mult despre un fișier
+doar când nu poate decide și doar cât îi trebuie ca să ajungă la verdictul pe
+care l-ar da analizând fișierul întreg.
+
+Repo-ul conține agentul pentru Windows. Serverul care primește datele, ține
+memoria parcului și decide e în
+[edr-server](https://github.com/ZiGabiZi/edr-server). Regulile comune sunt în
+[contracts/](contracts/), identice în ambele repo-uri și verificate automat.
 
 Lucrare de licență.
 
-**Unde a ajuns (18 noiembrie 2026).** Agentul observă directoarele configurate,
-calculează amprenta fiecărui fișier stabilizat și o livrează cu garanție
-*at-least-once*, autentificat cu cheia proprie. Pe heartbeat raportează dacă
-supravegherea e întreagă, iar în antete câți octeți a pus pe fir, ca serverul
-să poată verifica cifra. Toate evenimentele de fișier se opresc la treapta T0:
-agentul nu trimite încă nimic din conținut și nu răspunde la cereri de
-escaladare. Rulează pe cinci endpoint-uri Windows clonate, fiecare cu identitate
-proprie, înaintea măsurătorii pe parc.
+---
+
+## Treptele divulgării
+
+| Treaptă | Ce pleacă de pe endpoint | Ce poate decide serverul | Stadiu |
+|---|---|---|---|
+| T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/) e implementat și testat; cererea de la server nu există încă |
+| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată |
+| T3 | fișierul întreg, cu amprenta verificată de server | verdictul complet | proiectată |
+
+Regulile complete, inclusiv motorul de analiză, mașina de stări pe amprentă și
+canalul de escaladare, sunt în [contracts/PROTOCOL.md](contracts/PROTOCOL.md).
+Felul în care se măsoară costul fiecărei trepte e în
+[contracts/METRICS.md](contracts/METRICS.md).
 
 ---
 
-## Lanțul: de la o scriere pe disc la un eveniment livrat
+## Ce face agentul
+
+- **Observă directoarele configurate** și calculează amprenta fiecărui fișier
+  abia după ce a încetat să se schimbe, cu verificare înainte și după citire.
+  O amprentă descrie întotdeauna un fișier finit.
+- **Livrează cu garanție *at-least-once*.** Evenimentele stau într-o coadă
+  SQLite pe disc până când serverul le confirmă; supraviețuiesc unei căderi de
+  rețea, de server sau de agent.
+- **Se autentifică cu o cheie proprie**, emisă de server la înrolare, iar
+  identitatea mașinii se derivă o dată și se îngheață local.
+- **Spune dacă supravegherea e întreagă.** Heartbeat-ul raportează starea
+  observer-ului, a firelor și a fiecărui director.
+- **Își contabilizează octeții pe fir**, ca serverul să verifice cifra de
+  divulgare, nu s-o estimeze.
+- **Declară treapta** la care s-a oprit fiecare eveniment și câți octeți de
+  conținut a trimis.
+- **Calculează descrierea T1** a unui fișier ([`pdp/`](pdp/)), cu același cod pe
+  care îl rulează și serverul.
+
+---
+
+## Ce s-a demonstrat
+
+| Rezultat | Cum |
+|---|---|
+| **De ~567 de ori mai puțini octeți decât urcarea fișierelor.** 444 de fișiere sintetice, 143,1 MiB, au produs 264 KB pe fir. | prima măsurare a liniei de bază, calculată de edr-server[^baza] |
+| **Pe un parc de cinci endpoint-uri, fiecare cifră prezisă dinainte a ieșit exact.** Un corpus de 1494 de fișiere, eliberat pe rând pe cinci mașini Windows clonate: 5784 de evenimente, câte unul pe fiecare plasare, fără nicio dublură și cu toate amprentele calculate. | măsurătoare cu predicțiile pre-înregistrate înainte de rulare |
+| **Memoria parcului reduce escaladările de zeci de ori.** Primul endpoint ar fi escaladat 535 de fișiere. Fiecare dintre următoarele, cu aproape același conținut, doar 10–16, pentru că parcul le văzuse deja. | aceeași măsurătoare |
+| **Costul T0 nu crește odată cu parcul.** Octeții pe fir ai fiecărui endpoint diferă de ai primului cu cel mult 0,38%. | aceeași măsurătoare |
+| **watchdog nu pierde evenimente sub rafală.** 10.000 din 10.000, la 1577 de scrieri pe secundă. | măsurătoare dedicată |
+| **Debitul de amprentare a crescut de la ~10 la ~170 de fișiere pe secundă**, după eliminarea unui plafon intern găsit prin măsurare. | aceeași măsurătoare |
+| **Metadatele trimise au scăzut cu 11%** prin scoaterea unui câmp care nu aducea informație nouă și ocupa 16,7% din payload-ul unui eveniment. | măsurarea liniei de bază |
+| **Descrierea T1 iese identică pe Windows și pe Linux**, inclusiv semnătura Authenticode a lui `kernel32.dll`. | vectorii de referință și testele `pdp/`, rulate pe Windows (Python 3.14) și pe Linux (Python 3.12, OpenSSL 3.0.13) |
+| **Cititorul de `msi` dă aceleași rezultate ca biblioteca Microsoft.** Pe 36 de instalatoare reale, tipurile acțiunilor personalizate au ieșit identice cu cele din `msilib`. | comparație directă pe o mașină Windows |
+
+[^baza]: Cifra e a definiției metricii de atunci. Între timp numărătorul se
+    măsoară pe fir, iar numitorul include și plicul; linia de bază n-a fost
+    recalculată cu definiția nouă.
+
+---
+
+## Arhitectura agentului
 
 Agentul e, în esență, o conductă cu trei etaje de fire, plus livrarea. Fiecare
 etaj există ca să protejeze garanția etajului dinaintea lui de latența etajului
@@ -55,24 +107,24 @@ de după.
 ### De ce fiecare etaj
 
 **Watchdog nu poate aștepta.** Firul care primește notificările de la sistemul
-de operare trebuie să rămână liber; dacă ar hash-ui acolo, ar pierde notificări
-sub rafală.
+de operare trebuie să rămână liber; dacă ar calcula amprente acolo, ar pierde
+notificări sub rafală.
 
 **Un fișier scris în bucăți produce zeci de evenimente.** Tracker-ul le
-coalesce: un fișier, un eveniment. Cu plafon dur, altfel un fișier care se
-schimbă la nesfârșit (un log) n-ar fi raportat niciodată — orice mecanism de
+coalescează: un fișier, un eveniment. Are plafon dur, altfel un fișier care se
+schimbă la nesfârșit (un log) n-ar fi raportat niciodată: orice mecanism de
 suprimare fără termen limită poate suprima pentru totdeauna.
 
 **Amprenta trebuie să descrie un fișier finit.** Hasher-ul verifică fișierul
 înainte *și* după citire. Dacă s-a schimbat între timp, îl reintroduce în
 așteptare; după un plafon de reintroduceri îl raportează `unstable`, fără
 amprentă. Un SHA-256 al unei stări intermediare, care n-a existat niciodată ca
-fișier finit, e mai rău decât niciun hash: serverul l-ar căuta într-o reputație,
+fișier finit, e mai rău decât niciun hash: serverul l-ar căuta în reputație,
 ar primi „necunoscut" și ar escalada zgomot — sau, mai rău, ar rata un fișier
 malițios cunoscut.
 
 **Coada e pe disc, nu în memorie.** Un eveniment se șterge doar după confirmarea
-serverului. Server căzut, rețea picată, agent oprit brusc — evenimentele așteaptă
+serverului. Server căzut, rețea picată, agent oprit brusc: evenimentele așteaptă
 și pleacă singure la reconectare.
 
 ### Ce mai pleacă, în afară de evenimente
@@ -92,8 +144,8 @@ Serverul le compară cu ce a primit el, ca cifra de divulgare să fie măsurată
 nu estimată (`contracts/METRICS.md` §7).
 
 **Treapta de divulgare.** Fiecare eveniment de fișier poartă blocul
-`disclosure`, cu treapta la care s-a oprit (azi mereu `T0`) și octeții de
-conținut trimiși (azi mereu zero).
+`disclosure`, cu treapta la care s-a oprit și octeții de conținut trimiși. Azi
+treapta e mereu `T0`, iar octeții de conținut, zero.
 
 Răspunsul serverului la un eveniment poartă dispoziția de reputație și
 prevalența conținutului în parc. Agentul le primește, dar nu le folosește încă:
@@ -113,7 +165,7 @@ Criteriul de eliminare a unui eveniment din coadă este „**proprietate a
 mesajului**", nu „cod HTTP de eroare".
 
 `422` înseamnă că payload-ul e stricat: nu va deveni valid dacă îl mai trimiți o
-dată, deci se elimină. `401` înseamnă „nu te cunosc **acum**" — o proprietate a
+dată, deci se elimină. `401` înseamnă „nu te cunosc **acum**": o proprietate a
 relației cu serverul, care poate fi falsă peste zece minute, din cauze fără
 legătură cu evenimentul.
 
@@ -123,13 +175,13 @@ goli coada, „strică cheia" ar deveni o metodă prin care dovezile dispar sing
 
 `401`, `403` și `409` au deci excepții proprii, niciuna descinzând din
 `FatalTransportError`. Regula e fixată printr-un test pe **ierarhia de
-excepții** — pentru că exact ierarhia e ce citește dispatcher-ul, iar un test de
+excepții**, pentru că exact ierarhia e ce citește dispatcher-ul, iar un test de
 flux ar putea rămâne verde după o refactorizare care o rupe.
 
 ### Nu tăcea
 
-Nicio eroare de configurare sau credențiale nu oprește procesul. Conflict de
-nume, cheie revocată, secret lipsă — toate produc reîncercare cu alarmă
+Nicio eroare de configurare sau de credențiale nu oprește procesul. Conflict de
+nume, cheie revocată, secret lipsă: toate produc reîncercare cu alarmă
 escaladată, nu oprire.
 
 Motivul e operațional: o mașină care dispare din consolă nu se distinge de una
@@ -149,7 +201,129 @@ e monoton, ca o corecție NTP să nu declanșeze sau să amâne o alarmă.
 
 ---
 
-## Ce stă pe disc
+## `pdp/`: un fișier descris în cel mult 128 de octeți
+
+Când amprenta nu ajunge, serverul va putea cere treapta T1: o descriere
+structurală a fișierului, fără niciun șir din el. `pdp/` o calculează.
+
+```python
+import pdp
+
+vector = pdp.extract_vector(data, pdp.extension_from_path(path))   # bytes, cel mult 128
+pdp.decode_vector(vector)                                           # T1Vector, citit strict
+```
+
+Pachetul e comun cu [edr-server](https://github.com/ZiGabiZi/edr-server),
+identic fișier cu fișier: agentul calculează vectorul la T1, serverul îl reface
+la T3 din fișierul întreg, iar gazda calculează din el verdictul de referință
+(oracolul). Trei exemplare care ar diferi ar da trei verdicte, deci un test din
+fiecare repo îl compară cu celălalt.
+
+`pdp/` descrie, nu judecă: n-are ponderi, praguri de verdict sau reguli YARA.
+Acelea stau în motorul de pe server. Vectorul duce măsura brută (entropia
+maximă a secțiunilor, numărul de importuri, cea mai lungă linie), iar pragul
+care o face indicator stă în motor. Importul lui `pdp` nu aduce `yara`, pe care
+agentul nu-l are.
+
+| Familia | Se recunoaște după | Ce duce blocul ei |
+|---|---|---|
+| PE | `MZ`, apoi `PE\0\0` | entropia secțiunilor; secțiune scriibilă și executabilă, punct de intrare anormal, nume de packer; regulile încălcate ale antetului; importurile de injectare, anti-depanare și încărcare dinamică; overlay-ul; semnătura Authenticode |
+| script (`ps1 bat cmd vbs js hta wsf py`) | extensie | aparițiile pe cinci clase de tokeni (descărcare, execuție dinamică, codare, coduri de caractere, evaziune), densitatea caracterului de evadare, cea mai lungă linie |
+| `lnk` | antetul și CLSID-ul formatului | dacă ținta e un interpretor din LOLBAS, lungimea argumentelor și cea mai lungă umplutură albă (CVE-2025-9491) |
+| `html` | extensie | etichetele, trimiterile externe, semnele de contrabandă, cel mai lung bloc base64 |
+| `msi` | containerul OLE cu CLSID-ul Windows Installer | tipurile acțiunilor personalizate, PE-urile încorporate, semnătura |
+| arhivă zip (și `jar`, `msix`, `docx` …) | `PK` | intrări criptate, arhive imbricate, executabile după nume |
+
+Toate au în față aceeași parte generală: entropia, proporția de octeți nuli și
+tipăribili și histograma octeților în 16 clase. Câmpurile exacte, cu domeniul
+fiecăruia, sunt în [pdp/schema.py](pdp/schema.py).
+
+### De ce așa
+
+**Aceiași octeți pe Windows și pe Linux.** Agentul rulează Python 3.14 pe
+Windows, serverul 3.12 pe Linux. Un octet diferit ar însemna că verdictul de la
+T1 nu mai e cel pe care serverul îl recalculează la T3. De aceea:
+
+- entropia se calculează numai cu întregi: `math.log2` cheamă biblioteca C a
+  sistemului, iar MSVC și glibc pot diferi în ultima zecimală;
+- expresiile regulate folosesc `re.ASCII`, pentru că tabelele Unicode diferă
+  între 3.12 și 3.14;
+- semnătura se verifică cu `signify` și o listă de certificate înghețată
+  (`mscerts`), la o dată de referință fixă și fără nicio cerere de rețea.
+  API-ul Windows ar depinde de magazinul de certificate al mașinii și nu
+  există pe Linux;
+- bibliotecile sunt fixate la versiunea exactă, aceleași pe server.
+
+**Vectorul e o afirmație a agentului.** Doar dovada T3 e verificată de server.
+De aceea `decode_vector` respinge orice octet pe care extractorul cinstit nu
+l-ar putea produce: o entropie peste 8 biți, un cod de semnătură necunoscut, un
+bit nedefinit.
+
+**Un fișier stricat e o descriere, nu o eroare.** O structură care nu se poate
+citi devine un steag în antetul vectorului, cu blocul numai zerouri; una tăiată
+se descrie cu ce s-a putut citi.
+
+**Stadiu.** Extractorul e complet și testat, dar agentul nu-l cheamă încă, iar
+canalul prin care serverul cere T1 nu există. Pe un PE semnat de 62 MiB,
+vectorul costă 3,25 s, din care 2,65 s numărarea octeților; costul real pe
+endpoint se măsoară când se leagă.
+
+---
+
+## Rulare
+
+```bash
+python -m venv .venv && .venv\Scripts\activate && pip install -r requirements.txt
+```
+
+Suita trece pe Python 3.14.6; pe endpoint-uri agentul se instalează cu aceeași
+versiune, într-un mediu virtual. `requirements.txt` fixează versiunile exacte,
+inclusiv dependențele lui `requests` și ale lui `signify`. `oscrypto` se
+instalează dintr-o arhivă a unui commit de pe GitHub, verificată de pip după
+amprenta ei: versiunea 1.3.0 de pe PyPI nu recunoaște OpenSSL 3.0.13 de pe
+serverul Linux, iar `pdp/` trebuie să ruleze la fel pe ambele.
+
+Configurarea nu vine gata din repo: `config.json` e ignorat de git, pentru că e
+fișierul unei mașini, nu al proiectului. Se naște din șablon:
+
+```bash
+copy config.example.json config.json
+```
+
+Editează `server_url` și, dacă nu monitorizezi calea implicită,
+`monitored_directories`. `agent_id` lipsește din șablon **deliberat**: absent,
+e derivat din hostname plus amprenta mașinii și înghețat local, ceea ce face ca
+aceeași imagine de instalare să poată fi desfășurată pe oricâte endpoint-uri.
+Scris fix în șablon, a doua mașină ar revendica numele primei și ar fi respinsă
+cu `409`. Pune-l doar dacă vrei un nume impus pe o mașină anume.
+
+Pune secretul de înrolare în `enrollment_secret`, apoi:
+
+```bash
+.venv\Scripts\python.exe agent.py
+```
+
+Reglaje utile din `config.json`: `settle_quiet_seconds` (cât timp fără observații
+noi înseamnă „s-a liniștit"), `hash_max_file_size_bytes` (peste cât nu se mai
+citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
+
+### Testele
+
+432 de teste, fără rețea și fără server:
+
+```bash
+.venv\Scripts\python.exe -m unittest discover -s tests
+```
+
+Câteva teste compară contractele și `pdp/` cu clona
+[edr-server](https://github.com/ZiGabiZi/edr-server) de alături, sau cu cea
+indicată de `EDR_SERVER_PATH`. Fără ea se sar, iar cu `EDR_REQUIRE_PEER_REPO=1`
+(sau în CI) pică. Testele lui `pdp/` folosesc doar fișiere mici construite de
+`tests/pdp_fixtures/build_fixtures.py`, niciunul din malware real. Scurtătura
+cu argumente umplute se construiește în memorie, pentru că Defender o pune în
+carantină.
+
+### Ce stă pe disc
 
 | Fișier | Conținut | Se copiază între mașini? |
 |---|---|---|
@@ -162,58 +336,14 @@ e monoton, ca o corecție NTP să nu declanșeze sau să amâne o alarmă.
 | `agent.log` | jurnal rotativ | **nu** |
 
 Împărțirea asta e ce face desfășurarea pe mai multe endpoint-uri posibilă dintr-o
-singură imagine: `agent_id` se derivă din hostname plus amprenta mașinii la prima
-pornire, apoi se îngheață. Înghețarea nu e opțională — dacă s-ar recalcula și
-componenta s-ar schimba (o redenumire de mașină), cheia de API emisă pentru
-numele vechi ar produce `403`, iar `403` nu se repară singur niciodată.
-
-Detalii despre credențiale: [contracts/AUTH.md](contracts/AUTH.md).
+singură imagine. Înghețarea identității nu e opțională: dacă s-ar recalcula și
+componenta s-ar schimba (o redenumire de mașină), cheia emisă pentru numele vechi
+ar produce `403`, iar `403` nu se repară singur niciodată. Detalii despre
+credențiale: [contracts/AUTH.md](contracts/AUTH.md).
 
 ---
 
-## Rulare
-
-```bash
-python -m venv .venv && .venv\Scripts\activate && pip install -r requirements.txt
-```
-
-Suita trece pe Python 3.14.6; pe endpoint-uri agentul se instalează cu aceeași
-versiune, într-un mediu virtual. `requirements.txt` fixează versiunile exacte,
-inclusiv dependențele lui `requests`.
-
-Configurarea nu vine gata din repo: `config.json` e ignorat de git, pentru că e
-fișierul unei mașini, nu al proiectului. Se naște din șablon:
-
-```bash
-copy config.example.json config.json
-```
-
-Editează `server_url` — și `monitored_directories`, dacă nu monitorizezi calea
-implicită. `agent_id` lipsește din șablon **deliberat**: absent, e derivat din
-hostname plus amprenta mașinii și înghețat local, ceea ce face ca aceeași imagine
-de instalare să poată fi desfășurată pe oricâte endpoint-uri. Scris fix în șablon,
-a doua mașină ar revendica numele primei și ar fi respinsă cu `409`. Pune-l doar
-dacă vrei un nume impus pe o mașină anume.
-
-Pune secretul de înrolare în `enrollment_secret`, apoi:
-
-```bash
-.venv\Scripts\python.exe agent.py
-```
-
-Testele — **330**, fără rețea și fără server:
-
-```bash
-.venv\Scripts\python.exe -m unittest discover -s tests
-```
-
-Reglaje utile din `config.json`: `settle_quiet_seconds` (cât timp fără observații
-noi înseamnă „s-a liniștit"), `hash_max_file_size_bytes` (peste cât nu se mai
-citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
-
----
-
-## Cum a fost construit
+## Cum a fost construit și verificat
 
 **Testele sunt garde împotriva eșecurilor tăcute, nu acoperire.** Clasa de bug
 vizată e cea care nu se vede: o cheie de configurare validată pe care nimeni nu o
@@ -221,45 +351,53 @@ citește, un câmp aruncat fără urmă de serverul care îl primește, o reclas
 de eroare care golește o coadă. De aceea multe teste verifică *traseul* unei
 valori din `config.json` până la consumatorul ei, sau *ierarhia* unui tip.
 
+**Contractele sunt verificate în ambele repo-uri.** Forma fiecărui mesaj e în
+`contracts/wire-contract.json`, iar regulile în documentele din `contracts/`.
+Testele fiecărui repo le compară cu exemplarul celuilalt, așa că agentul și
+serverul nu pot diverge fără ca un test să pice.
+
 **Lanțul complet e verificat cu un `Observer` real.**
 `tests/test_file_pipeline_end_to_end.py` pornește watchdog pe un director
-temporar și scrie fișiere reale. Motivul: toate celelalte teste presupun cum se
-comportă watchdog — câte evenimente emite, în ce ordine — iar un test cu dubluri
-nu poate infirma presupunerea, pentru că el *este* presupunerea.
+temporar și scrie fișiere reale. Toate celelalte teste presupun cum se comportă
+watchdog (câte evenimente emite, în ce ordine), iar un test cu dubluri nu poate
+infirma presupunerea, pentru că el *este* presupunerea.
 
-**Măsoară, nu presupune.** Un issue bănuia că watchdog pierde evenimente sub
-rafală. Măsurătoarea, făcută cu watchdog 6.0.0, a arătat 10.000 din 10.000
-livrate la 1577 de scrieri pe secundă — iar pierderea era în întregime internă:
-un plafon de zece fișiere pe secundă într-o buclă proprie, care după reparație a
-devenit ~170. Issue-ul a fost rescris cu cifrele, cu ipoteza inițială păstrată
-vizibil.
+**Măsoară, nu presupune.** Bănuiala inițială era că watchdog pierde evenimente
+sub rafală. Măsurătoarea a arătat 10.000 din 10.000 livrate la 1577 de scrieri
+pe secundă, iar pierderea era în întregime internă: un plafon de zece fișiere pe
+secundă într-o buclă proprie, care după reparație a devenit ~170. Tot măsurarea
+a arătat că cel mai scump câmp al evenimentului, `description`, nu aducea nimic
+nou; scos, cu o gardă care îl împiedică să revină, a micșorat metadatele cu 11%.
+
+**Măsurătorile pe parc au predicțiile scrise înainte de rulare.** Fiecare cifră
+așteptată e fixată într-o fișă înainte de prima amprentă, iar rezultatul se
+compară cu ea, nu invers.
 
 **watchdog e fixat pe versiune, iar corecturile peste el stau într-un singur
-loc.** Pe o clonă cu două procesoare, 6.0.0 închidea de două ori handle-ul unui
+loc.** Pe o mașină cu două procesoare, 6.0.0 închidea de două ori handle-ul unui
 director șters, iar procesul cădea cu `Fatal Python error: _PySemaphore_Wakeup`.
 7.1.0 repară asta, dar aduce o cursă care poate bloca oprirea la nesfârșit;
 `services/watchdog_compat.py` o corectează, iar `tests/test_watchdog_compat.py`
-pică la orice altă versiune, ca să fie revăzută. Tot de la 7.0, o scriere a
-cărei dată rămâne în urmă, cum e cea a unei copieri, sosește ca schimbare de
-atribute; agentul o tratează ca modificare, la fel ca înainte. A doua corectură
-scoate din ce cere watchdog schimbarea datei ultimului acces: citirea
-amprentării o producea, iar în măsurătoarea 2.5 fiecare fișier a fost raportat
-de două ori, cu aceeași amprentă. O scriere schimbă data scrierii sau mărimea,
-care rămân cerute, deci nu se pierde nicio modificare de conținut.
+pică la orice altă versiune, ca să fie revăzută. A doua corectură scoate din ce
+cere watchdog schimbarea datei ultimului acces: citirea amprentării o producea,
+iar pe parc fiecare fișier ajungea raportat de două ori, cu aceeași amprentă. O
+scriere schimbă data scrierii sau mărimea, care rămân cerute, deci nu se pierde
+nicio modificare de conținut.
 
-Aceeași metodă a curățat payload-ul: măsurarea liniei de bază a arătat că cel mai
-scump câmp trimis la fiecare fișier, `description` — 16,7% din payload-ul unui
-eveniment —, nu conținea nicio informație nouă. Scos, cu o gardă care îl
-împiedică să revină, a scăzut metadatele totale cu 11%.
+**`pdp/` e verificat și pe fișiere reale, nu doar pe ale lui.** Cititorul de
+`msi` e scris după implementarea Wine, pentru că formatul intern al tabelelor nu
+e documentat public; pe 36 de instalatoare reale a dat aceleași tipuri de
+acțiuni ca `msilib`. Semnătura se verifică pe `kernel32.dll`: validă, un octet
+schimbat dă digest greșit, iar verificarea nu deschide nicio conexiune. Fiecare
+modul a intrat în istoric separat, cu testele lui trecând singure pe o copie
+curată a repo-ului.
 
 **Comentariile explică ce s-ar strica altfel.** Multe docstring-uri conțin lanțul
 de eșec concret pe care linia respectivă îl previne, nu o parafrazare a codului.
 
-**Verificare manuală pe două mașini** — server într-un VM, agent pe gazdă — cu
+**Verificare manuală pe două mașini** (server într-un VM, agent pe gazdă), cu
 un plan de unsprezece scenarii: chei greșite, identități împrumutate, revocări,
 restarturi de server, payload-uri invalide injectate direct în coadă.
-
-La 18 noiembrie 2026: 21 de issue-uri închise și 2 deschise.
 
 ---
 
@@ -292,20 +430,33 @@ cunoscută:
    (`unstable` față de `skipped_capacity` / `skipped_shutdown`), fără de care
    metrica de divulgare n-ar putea spune care parte a golului aparține metodei.
 
+7. **Treapta T1 ca afirmație verificabilă.** Vectorul pe care agentul îl va
+   trimite e calculat de același cod pe care serverul îl rulează pe fișierul
+   întreg la T3, cu aceiași octeți pe Windows și pe Linux, iar citirea lui
+   respinge orice valoare pe care extractorul cinstit n-ar putea-o produce.
+   Ce spune agentul la T1 se poate verifica, nu doar crede.
+
 ---
 
-## Future work
+## Ce urmează
 
-**Treapta următoare a protocolului.** Astăzi agentul trimite amprente
-*întotdeauna*. Treapta următoare înseamnă să răspundă la o cerere de escaladare:
-serverul constată că un fișier e necunoscut și cere ceva în plus despre el.
+**Treapta T1, legată de capăt la capăt.** Regulile sunt în `PROTOCOL.md`, iar
+vectorul îl calculează deja `pdp/`. Rămân, în ordine:
+
+1. motorul de pe server, care dă din vector un scor: 23 de indicatori
+   structurali, regulile YARA Forge `core`, un prag fix;
+2. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din
+   corpus, cu predicțiile pre-înregistrate;
+3. testul offline că T1 poate decide destule fișiere cât să merite;
+4. agentul care calculează vectorul la cerere și canalul prin care serverul îl
+   cere, într-o versiune nouă a contractului de fir.
+
 Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere
-nimic, iar canalul există doar ca formă — `collect_file_path` în directiva de
+nimic, iar canalul există doar ca formă: `collect_file_path` în directiva de
 heartbeat, pe care agentul nu o tratează.
 
-**Reducerea numărului de evenimente.** Payload-ul a fost curățat cu 11% prin
-eliminarea unui câmp derivat. Pârghia rămasă nu mai e dimensiunea unui eveniment,
-ci câte se emit: un fișier scris de zece ori produce azi zece evenimente cu zece
+**Mai puține evenimente.** Pârghia rămasă nu mai e dimensiunea unui eveniment,
+ci câte se emit: un fișier scris de zece ori produce zece evenimente cu zece
 amprente identice. Serverul nu le numără ca zece mașini și nu le escaladează de
 zece ori, dar fiecare costă un plic pe fir.
 
@@ -324,11 +475,11 @@ transport generică, adică e reîncercat ca o pană de rețea, deși un certifi
 invalid e ori configurare greșită, ori interpunere (edr-agent#15).
 
 **Plafonul cozii sub eșec prelungit de autentificare.** Coada crește deliberat
-nelimitat, dar plafonul general rămâne activ și elimină cele mai vechi intrări —
+nelimitat, dar plafonul general rămâne activ și elimină cele mai vechi intrări,
 adică exact începutul unui incident (edr-agent#17).
 
-**Debitul la cozi foarte adânci.** După reparația plafonului de hashing, la zece
-mii de intrări debitul scade de la ~170 la ~106 fișiere pe secundă: tracker-ul
-iterează peste toate intrările la fiecare trecere a releaser-ului.
+**Debitul la cozi foarte adânci.** La zece mii de intrări, debitul scade de la
+~170 la ~106 fișiere pe secundă: tracker-ul iterează peste toate intrările la
+fiecare trecere a releaser-ului.
 
 Problemele deschise: [issues](https://github.com/ZiGabiZi/edr-agent/issues).
