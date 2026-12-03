@@ -56,8 +56,11 @@ IMAGE_SCN_MEM_WRITE = 0x80000000
 IMAGE_DIRECTORY_ENTRY_SECURITY = 4
 
 # pe_entropie_sectiune: entropia se ia doar pe secțiunile cu cel puțin atâția
-# octeți pe disc (4.6 A; „așteaptă" Lyda și Hamrock în original). Pragul de
-# entropie însuși stă în motor.
+# octeți pe disc. Sub 256 B, entropia e plafonată de log2 n și instabilă; chiar
+# 256 B de date aleatoare dau în medie doar ~7,17 biți/octet. 256 B e mărimea
+# blocului la Wojnowicz et al. (arXiv 1607.04950); pragul minim e o judecată,
+# declarată ca limită. Pragul de entropie însuși (section_entropy_max ≥ 7000)
+# stă în motor și e ales în edr-server, measurements/calibrare-entropie-rezultate.md.
 MIN_ENTROPY_SECTION_BYTES = 256
 
 # Pagina de 4 KiB a arhitecturilor x86, x64 și ARM64. Sub ea, specificația cere

@@ -40,9 +40,10 @@ SCHEMA_VERSION = 1
 MAX_VECTOR_BYTES = 128
 
 # Entropia se transmite în miimi de bit pe octet: 0–8000. Miimile fac exact
-# reprezentabile pragurile cu trei zecimale: 6,677 și 7,199 (Bintropy, Lyda și
-# Hamrock, 2007, citate dintr-o prezentare a lucrării, necitite încă în original)
-# și 7,2 de la 4.2. Valoarea se trunchiază, deci „≥ prag” e exact, „> prag” nu.
+# reprezentabile pragurile din literatură, care au cel mult trei zecimale:
+# 6,677 și 7,199 (Bintropy, Lyda și Hamrock, 2007, citate dintr-o prezentare a
+# lucrării) și 7,0 pe secțiuni (Mantovani et al., NDSS 2020), pragul ales pentru
+# pe_entropie_sectiune. Valoarea se trunchiază, deci „≥ prag” e exact, „> prag” nu.
 ENTROPY_SCALE = 1000
 ENTROPY_MAX = 8 * ENTROPY_SCALE
 
@@ -240,7 +241,8 @@ BLOCK_FIELDS: Mapping[Family, Tuple[Field, ...]] = {
     Family.OTHER: (),
     Family.PE: (
         Field("section_count", "B"),
-        # Doar secțiunile de cel puțin 256 de octeți pe disc (4.6 A);
+        # Doar secțiunile de cel puțin 256 de octeți pe disc
+        # (MIN_ENTROPY_SECTION_BYTES din pe.py);
         # 0 pentru toate trei când nu există niciuna.
         _entropy("section_entropy_min"),
         _entropy("section_entropy_max"),
