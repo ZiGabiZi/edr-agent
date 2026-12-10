@@ -94,6 +94,15 @@ nu o implementare separată: retransmite identic, prin același spool și acela�
 dispecer. Efectul se anulează între numărător și numitor, deci simetria e
 gratuită, iar afirmația de confidențialitate rămâne exactă.
 
+În depozit, evenimentul rămâne cel al primei sosiri, după `client_event_id`, iar
+o retransmisie nu atinge registrul de prevalență (§3.6). O sosire cu un
+`client_event_id` cunoscut, dar cu **alt `sha256`**, nu e o retransmisie:
+agentul generează identificatorul odată cu hash-ul, deci e un agent stricat sau
+unul care minte. Se păstrează tot primul eveniment, iar sosirea se scrie în
+jurnal și se numără, pe rularea în care a venit, ca
+`ingestion.client_event_id_conflicts`. Orice valoare peste zero se explică
+înainte ca rularea să fie publicată.
+
 ### 1.4 Canalul de control
 
 Heartbeat-urile sunt proporționale cu **timpul**, nu cu numărul de fișiere. Se
@@ -551,14 +560,18 @@ defalcă pe dispoziție, în `without_band_by_disposition`; cele fără nicio
 dispoziție, scrise înainte de P2.3, apar ca `without_disposition`, numele
 golului de la §3.5.
 `inherited_without_escalation` — `inherit` al cărui conținut n-are niciun
-`escalate` în toată baza: prima vedere a fost `hold`, a fost scrisă înainte de
-bandă, registrul e murdar, sau prima sosire a eșuat după ce își înregistrase
-vederea. Ultimul caz vine din ordinea ingestiei: vederea se scrie în registru,
-cu commit, înaintea evenimentului, deci dacă inserarea evenimentului pică,
-retransmisia își găsește propria vedere și primește `inherit` în loc de
-`escalate`. Ordinea e de dinainte de bandă; tot ea face ca, la §3.6, aceeași
-retransmisie să se numere ca vedere anterioară, nu ca primă vedere. Moștenire
-fără de la cine.
+`escalate` în toată baza: prima vedere a fost `hold`, s-a închis la T0 sub alt
+instantaneu de reputație, a fost scrisă înainte de bandă, sau registrul e
+murdar. Moștenire fără de la cine.
+
+**Corectat pe 11 decembrie 2026, înaintea oricărei rulări cu T1.** Vederea,
+evenimentul, plicul și decizia se scriu într-o singură tranzacție. Până atunci
+vederea avea commit-ul ei, înaintea evenimentului, deci o inserare picată sau un
+`client_event_id` refolosit cu alt hash (§1.3) lăsau în registru un conținut
+fără eveniment, iar următoarea lui sosire primea `inherit` în loc de `escalate`.
+Politica `t0-min-1` nu se schimbă. Rularea `masuratoare-2.5-parc-esalonat-r2`,
+făcută cu ordinea veche, are `inherited_without_escalation` = 0, deci nicio
+decizie a ei nu vine de aici.
 
 **Criteriile de infirmare 1 și 5 au aici doar o margine superioară.** Ce
 escaladează la T0 e plafonul pentru ce ajunge la T2 și pentru ce se poate abține
