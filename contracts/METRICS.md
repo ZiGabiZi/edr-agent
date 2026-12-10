@@ -152,14 +152,17 @@ Retransmisiile rămân doar în numărătorul măsurat (§1.3), deci asimetria c
 rămâne poate face protocolul să pară cel mult mai scump, niciodată mai ieftin.
 Regula o apără `app/tests/test_measured_envelope.py`.
 
-**Numitorul e definit doar pentru fișierele cu dimensiune cunoscută**, adică
-`hash_status == "ok"`. Restul intră la §2.1.
+**Numitorul include numai evenimentele de fișier cu amprentare reușită**
+(`hash_status == "ok"`) care îndeplinesc și condițiile de măsurare de mai sus.
+Evenimentele fără hash reușit sunt raportate conform §2.1.
 
 ### 2.1 Golul declarat
 
-Fișierele cu `hash_status` diferit de `ok` nu au dimensiune cunoscută, deci nu
-contribuie la numitor, dar metadatele lor au plecat și contribuie la numărător.
-Efectul e o **subestimare** a economiei.
+Evenimentele de fișier cu `hash_status` diferit de `ok` sunt excluse din
+numitor. La `too_large`, agentul poate cunoaște dimensiunea din metadatele
+fișierului, dar sare amprentarea pentru că dimensiunea depășește plafonul.
+Metadatele transmise contribuie la numărător potrivit regulilor de măsurare.
+Efectul excluderii este o **subestimare** a economiei.
 
 Golul se raportează întotdeauna, defalcat pe status: `unstable`, `unreadable`,
 `too_large`, `vanished`, `skipped_capacity`, `skipped_shutdown`. Un raport de

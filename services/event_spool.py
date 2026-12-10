@@ -18,13 +18,25 @@ Soluția:
       starea rețelei sau a serverului.
     - Evenimentele sunt șterse DOAR după confirmarea trimiterii
       (semantică at-least-once).
-    - Coada supraviețuiește repornirii agentului și a sistemului.
+    - Coada supraviețuiește repornirii agentului, unei reporniri curate a
+      sistemului și unei pene de curent: o adăugare confirmată e deja pe
+      disc (vezi synchronous=FULL).
     - Dimensiunea cozii este plafonată; la depășire se elimină cele mai
       vechi evenimente (eviction FIFO), cu logare explicită.
 
 Alegeri de implementare:
     - journal_mode=WAL: rezistență la crash și acces concurent între
       thread-ul watchdog (enqueue) și thread-ul dispatcher (peek/delete).
+    - synchronous=FULL: în modul WAL, jurnalul se sincronizează pe disc la
+      fiecare commit. Coada a folosit inițial NORMAL, care sincronizează doar
+      la checkpoint: baza nu se strică, dar după o pană de curent ultimele
+      tranzacții confirmate se pot anula. O ștergere anulată doar retrimite
+      evenimentul, iar serverul refuză dublura după client_event_id. O
+      adăugare anulată pierde însă evenimentul fără urmă: detecția s-a
+      încheiat deja, iar serverul nu are cum să observe golul. Costul lui
+      FULL e un fsync per adăugare (~2 ms, față de ~0,1 ms); la o rafală,
+      limita rămâne coada de amprentare, nu coada de evenimente.
+      Pierderea cu NORMAL se reproduce cu tools/proba_pana_de_curent.py.
     - O singură conexiune partajată (check_same_thread=False) serializată
       printr-un threading.Lock propriu — simplu și suficient pentru
       debitul de evenimente al unui singur agent.
@@ -86,7 +98,7 @@ class EventSpool:
                 check_same_thread=False,
             )
             self._connection.execute("PRAGMA journal_mode=WAL")
-            self._connection.execute("PRAGMA synchronous=NORMAL")
+            self._connection.execute("PRAGMA synchronous=FULL")
             self._connection.execute(self._SCHEMA)
             self._connection.commit()
         except sqlite3.Error as error:

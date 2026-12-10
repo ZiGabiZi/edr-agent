@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# Doar pentru tools/proba_pana_de_curent.py: VFS-ul care simulează pana de
+# curent. Agentul nu-l folosește.
+apsw==3.54.0.0
