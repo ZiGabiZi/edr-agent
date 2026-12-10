@@ -75,8 +75,14 @@ MAX_HASHABLE_FILE_SIZE_BYTES = 200 * 1024 * 1024
 # Câte fișiere pot aștepta hashing simultan.
 #
 # Mult mai mic decât plafonul tracker-ului (10.000): acolo o intrare costă
-# memorie, aici costă un I/O întreg. O rafală obișnuită (dezarhivare, copiere
-# de folder) nu îl atinge; dacă îl atinge, chiar înseamnă ceva.
+# memorie, aici costă un I/O întreg. Plafonul nu-l atinge viteza amprentării,
+# ci câte fișiere se liniștesc deodată: tracker-ul le eliberează împreună după
+# fereastra de liniște, iar ce trece de plafon în aceeași fereastră pleacă pe
+# loc cu 'skipped_capacity' și nu se mai amprentează. O copiere de folder sau o
+# dezarhivare cu peste 500 de fișiere îl atinge: la proba de rafală pe
+# Endpoint01 (1.000 de fișiere de ~38 KB), primele 500 au primit hash, celelalte
+# nu, deși un hash dura 2–4 ms. Valoarea se poate schimba din config.json
+# (hash_queue_depth).
 MAX_HASH_QUEUE_DEPTH = 500
 
 # Cât timp mai are voie hasher-ul să CALCULEZE după semnalul de oprire, când
