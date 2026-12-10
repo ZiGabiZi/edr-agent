@@ -266,6 +266,43 @@ hârtie: podeaua canalului de control din §1.4, plus un eveniment de fișier
 pentru fiecare fișier unic pe acel endpoint. Se estimează înainte de măsurătoare
 și se compară după.
 
+**Criteriul de infirmare 3, amendat pe 11 decembrie 2026.** Formularea
+pre-înregistrată pe 27 august 2026 („afirmația principală e falsă dacă curba nu
+coboară cu parcul”, cu costul măsurat la 1, 5, 20 și 50 de agenți) se
+înlocuiește, înainte de orice rulare cu T1, cu:
+
+> Afirmația principală e **falsă** dacă marginalul vreunui endpoint adăugat după
+> primul nu e sub marginalul primului, măsurat eșalonat pe endpoint-urile reale
+> ale montajului, **sau** dacă, de la al doilea endpoint, un conținut deja văzut
+> în parc costă mai mult decât evenimentul lui de la T0, adică e escaladat din
+> nou.
+
+Prima condiție e direcția curbei; a doua e mecanismul: ce știe deja serverul nu
+se mai plătește. Cele două se judecă împreună, fiindcă o curbă care coboară doar
+pentru că fișierele unice sunt mai puține ar trece de prima fără să spună nimic
+despre protocol.
+
+**De ce s-a schimbat.** Niciun motiv nu vine dintr-un rezultat: la T0 octeții
+unui eveniment nu depind de mașină, iar costul T1 și T2 pe conținut, care decide
+criteriul, nu era măsurat la data amendamentului.
+
+- Montajul are cinci endpoint-uri; 20 și 50 nu se pot rula pe gazdă.
+- Formularea veche, citită literal, cere o scădere continuă, pe care nicio
+  distribuție cu o parte unică fixă n-o poate da. Sub `CORPUS.md` §6, câte
+  conținuturi vede fiecare endpoint pentru prima oară, în ordinea 01 → 05, din
+  `manifest.csv`: 1157, 89, 90, 86, 72. Curba cade la al doilea endpoint și
+  apoi e plată prin construcție, deci criteriul vechi ar fi putut fi infirmat de
+  corpus, nu de protocol.
+
+**20 și 50 de agenți rămân o consecință derivată, nu o măsurătoare.** Sub
+modelul 70/30, marginalul endpoint-ului `N ≥ 2` e costul conținuturilor lui
+unice plus evenimentele de la T0 ale celor comune, peste podeaua din §1.4, deci
+platoul se calculează, nu se extrapolează. Agenți simulați ar trimite conținut
+generat după aceeași regulă și ar reproduce modelul, nu l-ar testa; pot servi
+doar ca probă de încărcare a serverului. Într-o organizație reală, partea unică a
+unei mașini noi probabil scade cu `N`, deci curba ar continua să coboare;
+afirmația aceasta n-are sursă și rămâne context (§5).
+
 ### 3.2 De sprijin — distribuția raportului per fișier
 
 **Definiție.** Pentru fiecare fișier, `octeți divulgați / octeți sub
@@ -290,6 +327,11 @@ predicția proprie ar fi ascunsă exact acolo unde se verifică.
 **Raportul agregat** — suma peste sumă. Se raportează **întotdeauna însoțit de
 mențiunea că depinde de compoziția de dimensiuni a corpusului**. Fără mențiune,
 cifra sugerează o proprietate a protocolului pe care nu o are.
+
+Raportul se publică rotunjit la **patru cifre semnificative**, nu la un număr fix
+de zecimale, ca un raport pozitiv foarte mic să nu apară ca zero. Octeții din
+care e calculat stau alături în răspuns. Aceeași regulă se aplică cotelor din
+concentrarea numitorului (§2.2).
 
 ### 3.4 Atribuirea pe trepte
 
