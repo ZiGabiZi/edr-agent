@@ -291,6 +291,44 @@ se mai plătește. Cele două se judecă împreună, fiindcă o curbă care cobo
 pentru că fișierele unice sunt mai puține ar trece de prima fără să spună nimic
 despre protocol.
 
+**Precizare din 11 decembrie 2026**, înaintea oricărei rulări cu T1. „Escaladat
+din nou" înseamnă o cerere pentru un conținut **deja decis**: închis cu verdict
+sau `nedecis_sub_politica`. Se permite o singură excepție: **o confirmare T1
+primită pe conținut, în tot parcul**, de la alt agent decât primul, când
+verdictul vine doar din T1 sau T2 (`PROTOCOL.md` §5.2, §5.8). Orice altă cerere
+pentru un conținut deja decis infirmă afirmația.
+
+- **Unde se judecă.** La punctul declarat din `PROTOCOL.md` §4.3, `α = 1` cu
+  banda `t0-min-1`, pe brațul rece, ca la criteriile 1 și 5; brațul semiînzestrat
+  se raportează alături. Fără precizarea asta, criteriul ar depinde de `α`: dacă
+  tot ce escaladează s-ar închide la T1, al doilea endpoint ar trimite 624 de
+  vectori (82 de conținuturi noi și 542 de confirmări), iar primul 613, deci
+  confirmările singure ar putea infirma prima condiție.
+- **De ce e nevoie de excepție.** Citită literal, condiția a doua era infirmată de
+  protocolul însuși, nu de o măsurătoare: §5.2 cere a doua dovadă, ca un singur
+  agent compromis să nu poată închide un conținut pentru tot parcul. În
+  `masuratoare-2.5-parc-esalonat-r2`, pe brațul rece, 593 din cele 919
+  conținuturi escaladate apar pe cel puțin două mașini, deci atâtea confirmări
+  pot apărea cel mult; 542 ar cădea pe al doilea endpoint. La `α = 1` sunt mult
+  mai puține: cu ponderile de azi, `nedetectat` cere T3, care nu se confirmă,
+  deci rămân doar verdictele `malițios` date la T1 sau T2.
+- **Cât costă.** Un vector T1, cel mult 128 de octeți, plus plicul lui, și niciun
+  octet de conținut. Confirmările se numără și se publică separat, iar octeții
+  lor intră în marginalul endpoint-ului care le trimite, deci prima condiție le
+  vede.
+- **Ce nu e o încălcare.**
+  - Un conținut a cărui cerere a eșuat nu e decis; cerut următorului agent, își
+    continuă prima analiză, nu începe a doua. La fel, o confirmare eșuată sau
+    refuzată se cere altui agent: se numără cea primită.
+  - Un conținut cu două dovezi contradictorii nu mai e decis, deci cererea T3
+    care le desparte e permisă (`PROTOCOL.md` §5.2). Se numără separat; între
+    agenți cinstiți e zero.
+  - Același `sha256` cu altă clasă de extensie e alt conținut (`PROTOCOL.md`
+    §3.7). În corpus nu apare niciunul.
+- **Ce se publică lângă criteriu:** octeții T1, T2 și T3 ai fiecărui endpoint, nu
+  doar marginalul. Scăderea de la primul la al doilea vine mai ales din partea
+  comună a corpusului, deci prima condiție singură e ușor de trecut.
+
 **De ce s-a schimbat.** Niciun motiv nu vine dintr-un rezultat: la T0 octeții
 unui eveniment nu depind de mașină, iar costul T1 și T2 pe conținut, care decide
 criteriul, nu era măsurat la data amendamentului.
@@ -305,11 +343,12 @@ criteriul, nu era măsurat la data amendamentului.
 
 **20 și 50 de agenți rămân o consecință derivată, nu o măsurătoare.** Sub
 modelul 70/30, marginalul endpoint-ului `N ≥ 2` e costul conținuturilor lui
-unice plus evenimentele de la T0 ale celor comune, peste podeaua din §1.4, deci
-platoul se calculează, nu se extrapolează. Agenți simulați ar trimite conținut
-generat după aceeași regulă și ar reproduce modelul, nu l-ar testa; pot servi
-doar ca probă de încărcare a serverului. Într-o organizație reală, partea unică a
-unei mașini noi probabil scade cu `N`, deci curba ar continua să coboare;
+unice plus evenimentele de la T0 ale celor comune și confirmările T1 care îi
+revin, peste podeaua din §1.4, deci platoul se calculează, nu se extrapolează.
+Agenți simulați ar trimite conținut generat după aceeași regulă și ar reproduce
+modelul, nu l-ar testa; pot servi doar ca probă de încărcare a serverului.
+Într-o organizație reală, partea unică a unei mașini noi probabil scade cu `N`,
+deci curba ar continua să coboare;
 afirmația aceasta n-are sursă și rămâne context (§5).
 
 ### 3.2 De sprijin — distribuția raportului per fișier
@@ -658,8 +697,9 @@ Oracolul **nu** e eticheta reală. Poate greși. Tocmai de aceea afirmația din
 construcție, o eroare de calibrare a benzii — adică obiectul lucrării.
 
 Comparația se face **pe amprentă**, nu pe cale: verdictele sunt legate de
-conținut, deci același fișier văzut pe endpoint-uri diferite are un singur
-verdict de comparat.
+conținut și de clasa extensiei lui (`PROTOCOL.md` §3.7), una singură pentru
+fiecare conținut din corpus, deci același fișier văzut pe endpoint-uri diferite
+are un singur verdict de comparat.
 
 ### 4.2 Categoriile
 
@@ -670,7 +710,7 @@ Pentru fiecare fișier din corpus, exact una dintre:
 | `acord` | protocolul și oracolul spun același lucru |
 | `ratare` | oracolul spune malițios, protocolul spune nedetectat |
 | `alarmă` | oracolul spune nedetectat, protocolul spune malițios |
-| `abținere` | protocolul a epuizat plafonul de divulgare fără verdict (`nedecis_sub_politica`, `PROTOCOL.md` §5.1) |
+| `abținere` | politica a oprit divulgarea înainte de verdict, prin plafonul serverului sau prin refuzul agenților (`nedecis_sub_politica`, `PROTOCOL.md` §5.1) |
 | `eșec tehnic` | protocolul n-a putut obține dovada: fișierul a dispărut sau s-a schimbat, ori niciun agent n-a mai răspuns (`nedecis_tehnic`) |
 
 **Eșecul tehnic are și el coloană proprie** (30 noiembrie 2026). Nu e o

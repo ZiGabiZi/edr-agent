@@ -58,7 +58,8 @@ consecința e la §5.2 și §9.
 
 - **Formatul se recunoaște după conținut,** din primii octeți, nu după extensie.
   Extensia e deja pe server de la T0, din cale; nepotrivirea lor e un steag în
-  vector.
+  vector. Excepție: scripturile și `html` sunt text, fără semnătură în primii
+  octeți, deci se recunosc după extensie (§3.7).
 - **Dimensiune fixă pe familie, cel mult 128 B, țintă ~100 B.** Dacă un vector
   depășește plafonul, se taie câmpuri; plafonul nu se mută.
 - **Fără șiruri și fără căi.** Doar valori agregate sau cuantificate, cu domeniu
@@ -182,11 +183,49 @@ indicator care citește în afara regiunii declarate ar strica garanția de la
   de oracol.
 - **Rulesetul** e public, cu licență clară, înghețat la o versiune. Nicio regulă
   nu se scrie pe corpusul de evaluare.
-- **Cheia verdictului** e `(sha256, versiune_motor, amprenta_rulesetului,
-  treaptă_de_dovadă)`.
+- **Cheia verdictului** e `(sha256, clasa_extensiei, versiune_motor,
+  amprenta_rulesetului, treaptă_de_dovadă)`; clasa extensiei e la §3.7.
 - **Se pre-înregistrează** înaintea oricărei rulări de protocol, în
   `edr-server/measurements/`: versiunea motorului, amprenta rulesetului și
   verdictul pe fiecare hash din manifest.
+
+### 3.7 Extensia face parte din intrare
+
+Hotărât pe 11 decembrie 2026, înaintea oricărui cod T1.
+
+Aceiași octeți pot primi scoruri diferite sub extensii diferite: un script e
+analizat ca script doar dacă extensia îl numește așa. Fixture-ul `tokens.ps1`
+din `edr-agent` are, fără YARA, scorul 20 ca `.ps1` și 0 ca `.txt`. Un verdict
+ținut doar pe amprentă ar lăsa un atacator să trimită întâi fișierul ca `.txt`, să primească
+`nedetectat` și apoi să-l redenumească; redenumirea ar moșteni închiderea, pe tot
+parcul, chiar și cu dovadă T3.
+
+**Clasa extensiei** e singurul lucru pe care motorul îl citește din cale. Se
+calculează din listele lui `pdp`:
+
+| Clasa | Extensiile |
+|---|---|
+| câte una pentru fiecare limbaj de script | `ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `wsf`, `py` |
+| `html` | `html`, `htm` |
+| `pe`, `msi`, `lnk`, `arhivă` | lista fiecărei familii |
+| `altă_extensie_cunoscută` | documente și media |
+| `necunoscută` | orice altceva, inclusiv fișierele fără extensie |
+
+- **Unitatea verdictului e conținutul împreună cu clasa extensiei lui.** În §4–§6
+  și în `METRICS.md` §3.1, „conținut" înseamnă această pereche: starea, cererea
+  în zbor, verdictul și confirmarea sunt pe ea. Reputația, prevalența și banda de
+  la T0 rămân pe `sha256`.
+- **O clasă nouă nu înseamnă mereu o cerere nouă.** Pentru un PE, `msi`, `lnk` sau
+  o arhivă, extensia schimbă doar steagul de nepotrivire, deci serverul
+  recalculează verdictul din dovada pe care o are. La fel dacă are fișierul
+  întreg. Cere un T1 nou doar pentru celelalte fișiere, unde blocul vectorului
+  depinde de extensie.
+- **Dovada se calculează cu extensia evenimentului** numit de `client_event_id`
+  în cerere (§6.1).
+- **Oracolul folosește extensia cu care fișierul a ajuns pe endpoint,** nu numele
+  sub care e păstrat pe gazdă. În corpus, fiecare dintre cele 1494 de conținuturi
+  are o singură extensie (verificat în `masuratoare-2.5-parc-esalonat-r2`), deci
+  rămâne un singur verdict pe amprentă.
 
 ---
 
@@ -229,8 +268,9 @@ noiembrie 2026).
 - **`t0-min-1-strict`** se raportează alături, ca singurul punct cu divergență
   zero prin construcție, la toate treptele.
 
-Criteriile 2 și 5 se judecă la același punct: octeții sunt sub always-upload și
-abținerile sub 10%? Punctele cu `α < 1` se raportează ca frontieră, nu ca
+Criteriile 2, 3 și 5 se judecă la același punct: octeții sunt sub always-upload,
+marginalul endpoint-urilor următoare e sub al primului (`METRICS.md` §3.1) și
+abținerile sunt sub 10%? Punctele cu `α < 1` se raportează ca frontieră, nu ca
 afirmație.
 
 ### 4.4 Sărirea treptelor
@@ -262,8 +302,8 @@ conținuturi se închid acolo și câte trepte au fost sărite.
 
 ### 5.1 Stările
 
-Starea e pe **conținut**, una pentru tot parcul. Fiecare eveniment care poartă
-amprenta primește la final starea ei.
+Starea e pe **conținut**, cu clasa extensiei lui (§3.7), una pentru tot parcul.
+Fiecare eveniment care poartă perechea primește la final starea ei.
 
 | Starea | Înțeles |
 |---|---|
@@ -271,21 +311,27 @@ amprenta primește la final starea ei.
 | `cerut_Tk` | o cerere pentru treapta `k` e în zbor |
 | `notat_Tk` | dovada treptei `k` a sosit și intervalul e recalculat |
 | `inchis` | verdict, cu treapta la care s-a obținut |
-| `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`) |
-| `nedecis_tehnic` | niciun agent nu mai poate da dovada |
-| `nedecis_sub_politica` | plafonul de divulgare e atins și intervalul traversează încă pragul |
+| `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`, `refused_unknown`, `refused_policy`) |
+| `nedecis_tehnic` | niciun agent nu mai poate da dovada și niciunul n-a refuzat-o din politică |
+| `nedecis_sub_politica` | intervalul traversează încă pragul și treapta următoare e oprită de politică: de plafonul serverului sau de cel al agenților care o puteau da |
 
 | Din | În | Când |
 |---|---|---|
 | `dispus_T0` | `inchis` | banda închide la T0 |
 | `dispus_T0` | `cerut_Tk` | banda escaladează |
+| `dispus_T0`, din `hold` | `inchis` sau `cerut_Tk` | depozitul de reputație răspunde din nou (§5.8) |
 | `cerut_Tk` | `notat_Tk` | dovada a sosit |
 | `cerut_Tk` | `esuat` | eșec al agentului întrebat |
 | `esuat` | `cerut_Tk` | mai există un agent care a raportat amprenta |
-| `esuat` | `nedecis_tehnic` | nu mai există niciunul |
+| `esuat` | `nedecis_tehnic` | nu mai există niciunul și niciunul n-a răspuns `refused_policy` |
+| `esuat` | `nedecis_sub_politica` | nu mai există niciunul și cel puțin unul a răspuns `refused_policy` |
+| `nedecis_tehnic` | `cerut_Tk` | un agent nou raportează amprenta (§5.8) |
+| `nedecis_sub_politica`, din refuzul agenților | `cerut_Tk` | un agent care n-a fost întrebat raportează amprenta (§5.8) |
+| `inchis` din T1 sau T2 | `cerut_T3` | a doua dovadă o contrazice pe prima (§5.2) |
+| `inchis` doar de reputație | `cerut_Tk` | o vedere nouă pe care banda o trimite la analiză (§5.8) |
 | `notat_Tk` | `inchis` | intervalul nu mai traversează pragul (§4.1) |
 | `notat_Tk` | `cerut_Tk` | o treaptă următoare utilă (§4.4) |
-| `notat_Tk` | `nedecis_sub_politica` | plafonul e atins |
+| `notat_Tk` | `nedecis_sub_politica` | plafonul serverului e atins |
 
 **Abținerea** din criteriul 5 e doar `nedecis_sub_politica`. Eșecurile tehnice
 au categoria lor (`METRICS.md` §4.2) și nu se adună la abțineri.
@@ -302,6 +348,26 @@ rândul de bandă `close_verdict`, verificat înaintea dispoziției:
 
 Motivul e §9: un agent compromis poate minți la T1 sau T2, iar fără regula
 aceasta un singur endpoint ar putea închide o amprentă pe toate celelalte.
+
+**Confirmarea**, hotărâtă pe 11 decembrie 2026:
+
+- **Contează cea primită, nu cea cerută.** Dacă agentul întrebat eșuează sau
+  refuză, e întrebat următorul care a raportat conținutul. După prima confirmare
+  primită nu se mai cere alta. Până atunci verdictul rămâne valabil doar pe
+  agentul care a dat dovada.
+- **Se compară numai dovezi comparabile:** aceeași clasă de extensie (§3.7) și
+  aceeași versiune a extractorului `pdp`, pe care agentul o trimite lângă vector
+  (§6.3). O diferență între versiuni nu spune nimic despre agent; serverul
+  întreabă alt agent.
+- **Dacă două dovezi comparabile diferă,** unul dintre agenți minte sau e
+  stricat, iar serverul nu poate spune care. Verdictul nu se mai folosește, iar
+  conținutul trece în `cerut_T3`: fișierul întreg e singura dovadă pe care
+  serverul o verifică singur. Din el serverul recalculează și vectorul, deci află
+  ce agent a greșit și îl scrie în jurnal. Dacă plafonul nu permite T3,
+  conținutul rămâne `nedecis_sub_politica`.
+- **Contradicțiile se numără separat.** Între agenți cinstiți, cu același
+  extractor, numărul e zero prin construcție; orice valoare peste zero se explică
+  înainte ca rularea să fie publicată.
 
 ### 5.3 Pe cine întreabă serverul
 
@@ -323,15 +389,62 @@ Un plafon pe director rămâne extensie (§10).
 
 Patru tabele lângă evenimente: starea pe hash, cererile de divulgare, dovezile
 primite (vectorii, regiunile, fișierul T3, criptat) și verdictele, imuabile, cu
-cheia de la §3.6. O singură cerere în zbor pe amprentă e impusă de bază, nu doar
-de cod: doi agenți care raportează aceeași amprentă în aceeași secundă produc o
-singură cerere; celelalte vederi primesc `inherit`.
+cheia de la §3.6. O singură cerere în zbor pe conținut (§3.7) e impusă de bază, nu
+doar de cod: doi agenți care îl raportează în aceeași secundă produc o singură
+cerere; celelalte vederi primesc `inherit` (§5.8).
 
 ### 5.7 Un ruleset nou
 
 Verdictele se recalculează din dovezile stocate. Dacă intervalul nou traversează
 pragul, amprenta se redeschide și cere treapta lipsă, cu un plafon de cereri pe
 minut.
+
+### 5.8 O vedere nouă a unui conținut cunoscut
+
+Hotărât pe 11 decembrie 2026, înaintea oricărui cod T1.
+
+Banda de la T0 și mașina de stări răspund la întrebări diferite. Banda spune dacă
+un conținut **are nevoie** de analiză; mașina de stări spune dacă analiza lui
+**e deja în lucru** sau terminată. Când banda dă `escalate` sau `inherit`, ce se
+face de fapt depinde de starea amprentei:
+
+| Starea amprentei | Ce se face |
+|---|---|
+| cerere în lucru (`cerut_Tk`, `notat_Tk`) | `inherit`: vederea așteaptă cererea aceea |
+| verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict` (§5.2) |
+| verdict din T1 sau T2, de la un singur alt agent | i se cere T1 și acestui agent, ca a doua confirmare |
+| `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă |
+| `nedecis_sub_politica`, din refuzul agenților | se escaladează doar dacă agentul acesta n-a fost încă întrebat |
+| `esuat` sau `nedecis_tehnic` | se escaladează: agentul acesta poate da dovada |
+| nicio stare, `hold` sau închis doar de reputație | se escaladează |
+
+- **`inherit` e o așteptare, nu o concluzie.** Fiecare trimite la o cerere
+  concretă, stocată lângă el. Un `inherit` fără cerere e o eroare, nu o
+  decizie: „registrul a văzut conținutul" nu înseamnă că cineva l-a analizat.
+  Când cererea se termină, tabelul se aplică din nou celor care o așteptau.
+- **O închidere dată de reputație nu e un verdict.** Verdictul vine doar din
+  motor (§3.6). Dacă instantaneul de reputație se schimbă și conținutul devine
+  `unknown`, el se analizează ca unul nou.
+- **Confirmarea primită e una singură pe conținut,** în tot parcul (§5.2). Cât e în
+  zbor, ceilalți agenți așteaptă, ca la orice cerere.
+- **Același `sha256` cu altă clasă de extensie e alt conținut** (§3.7). Nu
+  moștenește starea celuilalt, dar serverul folosește întâi dovada pe care o are.
+- **Un refuz e al agentului, nu al parcului.** `refused_policy` e un eșec al
+  agentului întrebat, ca un singur agent compromis să nu poată bloca analiza
+  refuzând. Dacă nu mai rămâne nimeni de întrebat, rezultatul e totuși
+  `nedecis_sub_politica`: l-a oprit o politică, nu o pană, deci se numără la
+  abțineri (criteriul 5), nu la eșecuri tehnice.
+- **Un `hold` nu așteaptă o a doua vedere.** Când depozitul de reputație răspunde
+  din nou, toate conținuturile rămase în `hold` primesc o dispoziție și trec prin
+  bandă. Altfel un fișier văzut o singură dată, cât depozitul nu răspundea, ar
+  rămâne nedecis pentru totdeauna.
+
+Politica `t0-min-1` nu se schimbă. Decizia ei rămâne stocată cum a fost luată la
+prima sosire (`METRICS.md` §3.7), iar ce a făcut mașina de stări se stochează
+separat. Pragurile fixate pe tabelul benzii rămân deci valabile.
+
+**De hotărât înaintea lui v15:** dacă un T1 identic ajunge ca să confirme un
+verdict obținut din T2, a cărui dovadă sunt regiunile.
 
 ---
 
@@ -369,7 +482,7 @@ niciodată în cerere.**
 
 | Treaptă | Forma | Conținutul |
 |---|---|---|
-| T1 | JSON | vectorul, în base64 |
+| T1 | JSON | vectorul, în base64, și versiunea extractorului `pdp` (§5.2) |
 | T2 | binar, cu metadatele în anteturi | regiunile, fiecare cu numele, offsetul și lungimea |
 | T3 | binar, pe bucăți de 4 MiB, reluabil de la ultimul offset confirmat | fișierul; serverul recalculează SHA-256 la final și refuză orice nepotrivire |
 
@@ -381,7 +494,7 @@ Fiecare răspuns poartă un `outcome`:
 | `content_gone` | fișierul nu mai există | `esuat` |
 | `content_changed` | amprenta actuală nu mai e cea cerută | `esuat` |
 | `refused_unknown` | agentul n-a raportat amprenta | `esuat`, plus un avertisment în jurnal: serverul a cerut ceva ce nu i s-a raportat |
-| `refused_policy` | cererea trece de plafonul agentului (§6.5) | `nedecis_sub_politica` |
+| `refused_policy` | cererea trece de plafonul agentului (§6.5) | `esuat`: e întrebat următorul agent (§5.8) |
 
 ### 6.4 Codurile serverului
 
