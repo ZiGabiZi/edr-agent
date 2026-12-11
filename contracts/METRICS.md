@@ -1211,17 +1211,20 @@ greșit, iar responsabilitatea e a celui care a publicat-o.
   trage curba în jos la fel, doar mai greu de observat. Starea nu ține până la
   repornire: agentul pune directorul înapoi sub observer când reapare, deci
   perechea `-> partial` / `partial -> active` din aceeași incarnare
-  delimitează fereastra neacoperită, iar endpoint-ul se exclude sau se declară
-  pentru acea fereastră. **Excepția e rafala care a umplut bufferul Windows:**
-  acolo supravegherea n-a fost întreruptă, dar notificările adunate s-au
-  pierdut, iar golul e înainte de `-> partial`, cel mult până la heartbeat-ul
-  livrat dinaintea lui. Numărul fișierelor pierdute nu se știe. Pe fir cele
-  două cazuri arată la fel; cauza, directorul și ora sunt în logul agentului,
-  care se păstrează cu rularea. Evenimentul e emis de server la schimbarea
-  câmpului `monitoring` din heartbeat și e persistat cu eticheta rulării. Registrul de
-  agenți e volatil (§9.5), așa că starea curentă nu ajunge pentru o rulare deja
-  încheiată. Ambele se citesc prin `GET /api/agents/monitoring?run_id=…`, cu
-  secretul de operator. Rutele publice nu le arată (AUTH.md §6).
+  arată fereastra neacoperită, iar endpoint-ul se exclude sau se declară
+  pentru ea. **Fereastra începe înainte de `-> partial`:** starea arată o
+  pierdere deja petrecută, deci se numără de la heartbeat-ul livrat dinaintea
+  tranziției până la `partial -> active`. Regula e aceeași pentru **rafala care
+  a umplut bufferul Windows**: acolo supravegherea n-a fost întreruptă, dar
+  notificările adunate s-au pierdut, iar o rafală lungă pierde și după prima
+  semnalare. Numărul fișierelor pierdute nu se știe. Pe fir cele două cazuri
+  arată la fel; cauza, directorul și ora la care agentul a observat pierderea
+  sunt în logul lui, care se păstrează cu rularea. Evenimentul e emis de server
+  la schimbarea câmpului `monitoring` din heartbeat și e persistat cu eticheta
+  rulării. Registrul de agenți e volatil (§9.5), așa că starea curentă nu
+  ajunge pentru o rulare deja încheiată. Ambele se citesc prin
+  `GET /api/agents/monitoring?run_id=…`, cu secretul de operator. Rutele
+  publice nu le arată (AUTH.md §6).
 
   **Ce poate afirma câmpul: defecte, nu sabotaj.** `monitoring` e declarat de
   agent despre el însuși. Un **defect** e o defecțiune fără intenție: spool-ul

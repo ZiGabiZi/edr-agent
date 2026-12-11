@@ -481,8 +481,10 @@ semnalată: directorul și ora în log, `partial` la cel puțin un heartbeat liv
 Fișierele din ea rămân însă neraportate până la următoarea lor schimbare; le-ar
 recupera scanarea zonei. Cu bufferul vechi, de 64.000 de octeți, opt procese care
 redenumeau fișiere cu nume lungi l-au umplut de 18 ori în 17 secunde, iar 2
-fișiere din 304 puse între timp n-au fost văzute. Cu 1 MiB, nicio depășire în
-patru rulări, dar o rafală mai mare îl poate umple și pe acela.
+fișiere din 304 puse între timp n-au fost văzute; cu 1 MiB, nicio depășire în
+patru rulări. Pe o mașină cu două procesoare, la cam 6.500 de redenumiri pe
+secundă, s-a umplut și bufferul de 1 MiB: 4 fișiere pierdute din 96, față de 15
+din 27 cu cel vechi, fiecare depășire fiind semnalată.
 
 **TLS.** Cheia de API circulă în clar. Partea de agent nu e doar schimbarea
 schemei în URL: `requests` validează împotriva pachetului `certifi`, nu a

@@ -682,9 +682,10 @@ class FileMonitor:
                 recovered.append(directory)
 
         for directory in recovered:
+            # Fără cauză: directorul poate să fi lipsit sau doar cititorul lui să
+            # fi murit. Motivul e în linia scrisă la pierdere.
             self.logger.info(
-                "Monitored directory is watched again (it was missing, deleted "
-                "or moved): %s | recursive=%s",
+                "Monitored directory is watched again: %s | recursive=%s",
                 directory,
                 self.recursive_monitoring,
             )
