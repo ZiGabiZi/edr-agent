@@ -293,10 +293,10 @@ despre protocol.
 
 **Precizare din 11 decembrie 2026**, înaintea oricărei rulări cu T1. „Escaladat
 din nou" înseamnă o cerere pentru un conținut **deja decis**: închis cu verdict
-sau `nedecis_sub_politica`. Se permite o singură excepție: **o confirmare T1
-primită pe conținut, în tot parcul**, de la alt agent decât primul, când
-verdictul vine doar din T1 sau T2 (`PROTOCOL.md` §5.2, §5.8). Orice altă cerere
-pentru un conținut deja decis infirmă afirmația.
+sau `nedecis_sub_politica` din plafonul serverului. Se permite o singură
+excepție: **o confirmare T1 primită pe conținut, în tot parcul**, de la alt agent
+decât primul, când verdictul vine doar din T1 sau T2 (`PROTOCOL.md` §5.2, §5.8).
+Orice altă cerere pentru un conținut deja decis infirmă afirmația.
 
 - **Unde se judecă.** La punctul declarat din `PROTOCOL.md` §4.3, `α = 1` cu
   banda `t0-min-1`, pe brațul rece, ca la criteriile 1 și 5; brațul semiînzestrat
@@ -320,6 +320,9 @@ pentru un conținut deja decis infirmă afirmația.
   - Un conținut a cărui cerere a eșuat nu e decis; cerut următorului agent, își
     continuă prima analiză, nu începe a doua. La fel, o confirmare eșuată sau
     refuzată se cere altui agent: se numără cea primită.
+  - Un conținut rămas `nedecis_sub_politica` din refuzul agenților nu e decis
+    pentru tot parcul: un agent care n-a fost încă întrebat poate da dovada
+    (`PROTOCOL.md` §5.8). Cât rămâne așa, se numără la abțineri (criteriul 5).
   - Un conținut cu două dovezi contradictorii nu mai e decis, deci cererea T3
     care le desparte e permisă (`PROTOCOL.md` §5.2). Se numără separat; între
     agenți cinstiți e zero.

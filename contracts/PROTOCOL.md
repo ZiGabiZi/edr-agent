@@ -336,6 +336,11 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 **Abținerea** din criteriul 5 e doar `nedecis_sub_politica`. Eșecurile tehnice
 au categoria lor (`METRICS.md` §4.2) și nu se adună la abțineri.
 
+**Cererea de confirmare nu schimbă starea.** Cât a doua dovadă (§5.2) e în lucru,
+conținutul rămâne `inchis`. Cererea se ține separat, în tabelul cererilor, și e
+singura în zbor pentru conținutul acela (§5.6). Agentul care a dat prima dovadă
+primește deci în continuare `close_verdict`, iar ceilalți așteaptă confirmarea.
+
 ### 5.2 Memoria verdictelor
 
 Un verdict obținut închide la T0 vederile următoare ale aceluiași conținut, prin
@@ -410,9 +415,10 @@ face de fapt depinde de starea amprentei:
 
 | Starea amprentei | Ce se face |
 |---|---|
-| cerere în lucru (`cerut_Tk`, `notat_Tk`) | `inherit`: vederea așteaptă cererea aceea |
+| analiză în lucru (`cerut_Tk`, `notat_Tk`) | `inherit`: vederea așteaptă cererea aceea |
 | verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict` (§5.2) |
-| verdict din T1 sau T2, de la un singur alt agent | i se cere T1 și acestui agent, ca a doua confirmare |
+| verdict din T1 sau T2, de la un singur alt agent, fără confirmare în lucru | i se cere T1 și acestui agent, ca a doua dovadă |
+| verdict din T1 sau T2, de la un singur alt agent, cu confirmarea în lucru | `inherit`: vederea așteaptă confirmarea |
 | `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă |
 | `nedecis_sub_politica`, din refuzul agenților | se escaladează doar dacă agentul acesta n-a fost încă întrebat |
 | `esuat` sau `nedecis_tehnic` | se escaladează: agentul acesta poate da dovada |

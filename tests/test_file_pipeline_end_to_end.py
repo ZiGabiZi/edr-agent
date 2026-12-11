@@ -32,6 +32,7 @@ Ce e diferit la testele de aici, și de ce merită știut înainte de a le ating
 import hashlib
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -298,6 +299,53 @@ class FilePipelineEndToEndTests(unittest.TestCase):
             f"citirea amprentării a produs un eveniment în plus: "
             f"{[(Path(e['file_path']).name, e['event_type']) for e in events]}",
         )
+
+    def test_a_file_written_constantly_does_not_hide_the_others(self) -> None:
+        """
+        Un singur fișier scris des nu are voie să orbească agentul.
+
+        watchdog 7.1.0 predă schimbările abia după o secundă de liniște în
+        toată zona. Un jurnal scris mai des de atât ținea pe loc evenimentele
+        tuturor celorlalte fișiere, iar agentul raporta în continuare active.
+        Zgomotul de aici nu se oprește până nu apare fișierul căutat, sau până
+        la termen: dacă ar înceta singur, testul ar trece și fără corectură.
+
+        Plafonul tracker-ului e coborât la două secunde, ca să se vadă și a
+        doua jumătate: fișierul zgomotos e raportat și el cât timp încă se
+        scrie, la plafon, fiindcă observațiile lui ajung în tracker.
+        """
+        self._start_monitor(settle_max_wait_seconds=2.0)
+        stop_noise = threading.Event()
+
+        def make_noise() -> None:
+            while not stop_noise.wait(0.1):
+                with (self.watched_dir / "jurnal.log").open("ab") as handle:
+                    handle.write(b"x")
+
+        noise = threading.Thread(target=make_noise, daemon=True)
+        noise.start()
+
+        def reported(name: str) -> bool:
+            return any(
+                Path(event["file_path"]).name == name for event in self._spooled_events()
+            )
+
+        try:
+            self.assertTrue(_wait_until((self.watched_dir / "jurnal.log").exists))
+            (self.watched_dir / "suspect.bin").write_bytes(b"continut-suspect")
+
+            self.assertTrue(
+                _wait_until(lambda: reported("suspect.bin")),
+                "un fișier nou n-a fost raportat cât timp altul era scris",
+            )
+            self.assertTrue(
+                _wait_until(lambda: reported("jurnal.log")),
+                "fișierul scris continuu n-a fost eliberat la plafon",
+            )
+            self.assertTrue(noise.is_alive(), "zgomotul s-a oprit înaintea verificării")
+        finally:
+            stop_noise.set()
+            noise.join(timeout=5)
 
     def test_the_event_reaches_the_persistent_spool_and_wakes_the_dispatcher(self) -> None:
         """

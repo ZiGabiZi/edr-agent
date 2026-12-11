@@ -64,7 +64,7 @@ Felul în care se măsoară costul fiecărei trepte e în
 | **Pe un parc de cinci endpoint-uri, fiecare cifră prezisă dinainte a ieșit exact.** Un corpus de 1494 de fișiere, eliberat pe rând pe cinci mașini Windows clonate: 5784 de evenimente, câte unul pe fiecare plasare, fără nicio dublură și cu toate amprentele calculate. | măsurătoare cu predicțiile pre-înregistrate înainte de rulare |
 | **Memoria parcului reduce escaladările de zeci de ori.** Primul endpoint ar fi escaladat 535 de fișiere. Fiecare dintre următoarele, cu aproape același conținut, doar 10–16, pentru că parcul le văzuse deja. | aceeași măsurătoare |
 | **Costul T0 nu crește odată cu parcul.** Octeții pe fir ai fiecărui endpoint diferă de ai primului cu cel mult 0,38%. | aceeași măsurătoare |
-| **watchdog nu pierde evenimente sub rafală.** 10.000 din 10.000, la 1577 de scrieri pe secundă. | măsurătoare dedicată |
+| **watchdog n-a pierdut niciun eveniment în rafala măsurată.** 10.000 din 10.000, la 1577 de scrieri pe secundă. Limita e descrisă la „Ce urmează”. | măsurătoare dedicată |
 | **Debitul de amprentare a crescut de la ~10 la ~170 de fișiere pe secundă**, după eliminarea unui plafon intern găsit prin măsurare. | aceeași măsurătoare |
 | **Metadatele trimise au scăzut cu 11%** prin scoaterea unui câmp care nu aducea informație nouă și ocupa 16,7% din payload-ul unui eveniment. | măsurarea liniei de bază |
 | **Descrierea T1 iese identică pe Windows și pe Linux**, inclusiv semnătura Authenticode a lui `kernel32.dll`. | vectorii de referință și testele `pdp/`, rulate pe Windows (Python 3.14) și pe Linux (Python 3.12, OpenSSL 3.0.13) |
@@ -309,7 +309,7 @@ citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
 
 ### Testele
 
-432 de teste, fără rețea și fără server:
+438 de teste, fără rețea și fără server:
 
 ```bash
 .venv\Scripts\python.exe -m unittest discover -s tests
@@ -382,7 +382,10 @@ pică la orice altă versiune, ca să fie revăzută. A doua corectură scoate d
 cere watchdog schimbarea datei ultimului acces: citirea amprentării o producea,
 iar pe parc fiecare fișier ajungea raportat de două ori, cu aceeași amprentă. O
 scriere schimbă data scrierii sau mărimea, care rămân cerute, deci nu se pierde
-nicio modificare de conținut.
+nicio modificare de conținut. A treia privește momentul predării: watchdog preda
+schimbările abia după o secundă de liniște în toată zona, deci un singur fișier
+scris la fiecare 0,3 s le ascundea pe toate celelalte, cu starea `active`. Acum
+se predau când sosesc, iar liniștea se judecă pe fiecare fișier, cu plafon.
 
 **`pdp/` e verificat și pe fișiere reale, nu doar pe ale lui.** Cititorul de
 `msi` e scris după implementarea Wine, pentru că formatul intern al tabelelor nu
@@ -466,6 +469,15 @@ nu se raportează. Scanarea inițială e un pas viitor.
 
 **Ștergerile.** Agentul raportează crearea, modificarea și mutarea în zonă, dar
 nu ștergerea sau mutarea în afara ei.
+
+**Rafala care umple bufferul Windows.** Sistemul ține notificările necitite
+într-un buffer de 64.000 de octeți. Dacă se umple înainte ca agentul să-l
+citească, Windows aruncă tot ce era în el, iar watchdog 7.1.0 nu anunță
+pierderea: fișierele acelea nu sunt raportate, iar starea rămâne `active`. La
+viteza obișnuită a cititorului nu s-a întâmplat (10.000 din 10.000). Cu cititorul
+ținut pe loc trei secunde, dintr-o rafală de 2000 de fișiere n-a fost văzut
+niciunul, iar cele de după ea au fost. Pasul următor e ca pierderea să fie
+semnalată; fișierele le-ar recupera scanarea zonei.
 
 **TLS.** Cheia de API circulă în clar. Partea de agent nu e doar schimbarea
 schemei în URL: `requests` validează împotriva pachetului `certifi`, nu a

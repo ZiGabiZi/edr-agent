@@ -32,9 +32,10 @@ from services.settle_tracker import (
 
 DEFAULT_MONITORED_EXTENSIONS: FrozenSet[str] = frozenset()
 
-# Pe Windows, watchdog 7.1.0 primește două corecturi: oprirea cititorului de
-# director, care se putea bloca, și lista de schimbări cerute, fără data
-# ultimului acces, ca agentul să nu-și vadă propria citire. Motivele:
+# Pe Windows, watchdog 7.1.0 primește trei corecturi: oprirea cititorului de
+# director, care se putea bloca; lista de schimbări cerute, fără data ultimului
+# acces, ca agentul să nu-și vadă propria citire; și predarea schimbărilor când
+# sosesc, ca un fișier scris des să nu le amâne pe ale celorlalte. Motivele:
 # services/watchdog_compat.py.
 watchdog_compat.apply()
 

@@ -2,8 +2,8 @@
 Corecturile locale peste watchdog, fixate pe versiunea din requirements.txt.
 =============================================================================
 
-Sunt două: oprirea cititorului de director și lista de schimbări pe care o
-cere. Amândouă privesc numai Windows.
+Sunt trei: oprirea cititorului de director, lista de schimbări pe care o cere
+și momentul în care le predă. Toate privesc numai Windows.
 
 Prima corectură: oprirea cititorului
 ------------------------------------
@@ -60,16 +60,36 @@ se pierde nicio scriere. Rămân cerute și numele, atributele, securitatea și
 data creării: corectura scoate exact sursa auto-observării, nu și alte
 schimbări de metadate, pe care agentul le observa și înainte.
 
+A treia corectură: schimbările se predau când sosesc, nu când se face liniște
+----------------------------------------------------------------------------
+DirectoryChangeReader.get_events() adună schimbările până când coada lui rămâne
+goală o secundă întreagă (DEFAULT_EMITTER_TIMEOUT) și abia apoi le întoarce.
+Cât timp ceva din zonă se schimbă mai des de o dată pe secundă, liniștea nu
+vine, iar tracker-ul nu află de niciun fișier, nu doar de cel care face zgomot.
+Plafonul lui de așteptare nu ajută: e după cititor, deci nu pornește. Firele
+rămân vii, așa că heartbeat-ul raportează în continuare monitoring=active. Un
+jurnal scris des ajunge ca să ascundă orice alt fișier, fără nicio intenție.
+
+Măsurat pe 11 decembrie 2026, pe gazdă, cu FileMonitor real: lângă un fișier
+rescris la fiecare 0,3 s, unul nou n-a fost raportat deloc în cele 25 s cât a
+ținut scrierea, ci abia după ea. Fără zgomot era raportat după 2,3 s.
+
+Corectura așteaptă doar prima schimbare, apoi ia tot ce e deja în coadă, fără
+să mai aștepte. Liniștea o judecă numai SettleTracker, pe fiecare fișier și cu
+plafon. O redenumire ale cărei jumătăți cad în două predări rămâne întreagă:
+emitter-ul ține minte numele vechi între apeluri.
+
 De ce e fixată pe versiune
 --------------------------
-Prima corectură înlocuiește o metodă internă, a doua o constantă a modulului
-winapi, citită la fiecare apel de ReadDirectoryChangesExW. O altă versiune de
-watchdog poate avea alt cititor sau altă listă, deci se aplică numai versiunii
-verificate, iar tests/test_watchdog_compat.py pică la orice schimbare de
-versiune, ca să fie revăzută odată cu ea.
+Prima și a treia corectură înlocuiesc metode interne, a doua o constantă a
+modulului winapi, citită la fiecare apel de ReadDirectoryChangesExW. O altă
+versiune de watchdog poate avea alt cititor sau altă listă, deci se aplică numai
+versiunii verificate, iar tests/test_watchdog_compat.py pică la orice schimbare
+de versiune, ca să fie revăzute odată cu ea.
 """
 
 import os
+import queue
 
 from watchdog.version import VERSION_STRING
 
@@ -105,6 +125,39 @@ def _stop_until_the_reader_exits(self) -> None:
             return
 
 
+def _get_events_without_waiting_for_silence(self, timeout) -> list:
+    """
+    Înlocuitorul lui winapi.DirectoryChangeReader.get_events().
+
+    Așteaptă cel mult timeout prima schimbare, apoi golește doar ce era deja în
+    coadă. Numărul e citit o singură dată, ca o rafală care umple coada mai
+    repede decât e golită să nu poată amâna predarea la nesfârșit.
+    """
+    from watchdog.observers import winapi
+
+    try:
+        buffers = [self._buf_queue.get(timeout=timeout)]
+    except queue.Empty:
+        return []
+
+    # Emitter-ul e singurul consumator, deci ce s-a numărat e încă în coadă.
+    for _ in range(self._buf_queue.qsize()):
+        buffers.append(self._buf_queue.get_nowait())
+
+    events = []
+    for buffer, is_extended in buffers:
+        if not buffer:
+            continue
+        if is_extended:
+            for action, src_path, is_attrib in winapi._parse_extended_event_buffer(buffer):
+                events.append(winapi.WinAPINativeEvent(action, src_path, is_attrib=is_attrib))
+        else:
+            for action, src_path in winapi._parse_event_buffer(buffer):
+                events.append(winapi.WinAPINativeEvent(action, src_path, is_attrib=False))
+
+    return winapi._drop_case_only_rename_deletions(events)
+
+
 def content_notify_flags() -> int:
     """
     Tipurile de schimbări pe care le cere agentul: cele din watchdog, fără data
@@ -118,7 +171,7 @@ def content_notify_flags() -> int:
 
 def apply() -> bool:
     """
-    Aplică ambele corecturi o singură dată. Întoarce True dacă sunt active.
+    Aplică cele trei corecturi o singură dată. Întoarce True dacă sunt active.
 
     Pe alt sistem decât Windows cititorul nu există, deci nu e nimic de
     corectat. Pe altă versiune de watchdog nu se aplică nimic: testul de
@@ -133,6 +186,7 @@ def apply() -> bool:
         from watchdog.observers import winapi
 
         winapi.DirectoryChangeReader.stop = _stop_until_the_reader_exits
+        winapi.DirectoryChangeReader.get_events = _get_events_without_waiting_for_silence
         winapi.WATCHDOG_FILE_NOTIFY_FLAGS = content_notify_flags()
         _applied = True
 

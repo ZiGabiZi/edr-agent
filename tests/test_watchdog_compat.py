@@ -1,10 +1,10 @@
 """
 Corecturile peste watchdog 7.1.0 (services/watchdog_compat.py): oprirea
-cititorului și lista de schimbări cerute, fără data ultimului acces. Efectul
-celei de-a doua pe lanțul real e verificat în
-tests/test_file_pipeline_end_to_end.py.
+cititorului, lista de schimbări cerute, fără data ultimului acces, și predarea
+schimbărilor fără să aștepte liniștea. Efectul ultimelor două pe lanțul real e
+verificat în tests/test_file_pipeline_end_to_end.py.
 
-Cursa reală e rară, deci nu se poate aștepta într-un test. Se reproduce
+Cursa de la oprire e rară, deci nu se poate aștepta într-un test. Se reproduce
 determinist: prima anulare se pierde, exact ce se întâmplă când CancelIoEx
 sosește înainte ca firul cititor să intre în ReadDirectoryChangesExW. Cu
 oprirea originală, firul rămâne blocat până la următoarea schimbare din
@@ -14,7 +14,9 @@ director, iar oprirea nu se mai întoarce.
 import os
 import tempfile
 import threading
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from watchdog.version import VERSION_STRING
@@ -26,8 +28,8 @@ class WatchdogVersionTests(unittest.TestCase):
     def test_the_installed_watchdog_is_the_one_the_patch_was_checked_against(self) -> None:
         """
         Dacă pică: watchdog s-a schimbat. Verifică dacă winapi.DirectoryChangeReader
-        mai are cursa la oprire, actualizează sau scoate corectura, apoi
-        PATCHED_WATCHDOG_VERSION.
+        mai are cursa la oprire și dacă get_events() mai așteaptă liniștea,
+        actualizează sau scoate corecturile, apoi PATCHED_WATCHDOG_VERSION.
         """
         self.assertEqual(VERSION_STRING, watchdog_compat.PATCHED_WATCHDOG_VERSION)
 
@@ -122,6 +124,95 @@ class ReaderStopTests(unittest.TestCase):
             reader.stop()
 
         cancel.assert_not_called()
+
+
+@unittest.skipUnless(os.name == "nt", "cititorul ReadDirectoryChangesW e specific Windows")
+class ReaderDeliveryTests(unittest.TestCase):
+    """
+    Predarea schimbărilor. Termenul cititorului e mult peste cel al testului:
+    dacă get_events() ar aștepta din nou liniștea, firul n-ar termina la timp.
+    """
+
+    READER_TIMEOUT = 30.0
+    TEST_TIMEOUT = 5.0
+
+    def setUp(self) -> None:
+        from watchdog.observers import winapi
+
+        self.winapi = winapi
+        self.assertTrue(watchdog_compat.apply())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.reader = winapi.DirectoryChangeReader(str(self.directory), recursive=True)
+
+    def _get_events_in_background(self) -> list:
+        result = []
+        worker = threading.Thread(
+            target=lambda: result.append(self.reader.get_events(self.READER_TIMEOUT)),
+            daemon=True,
+        )
+        worker.start()
+        worker.join(timeout=self.TEST_TIMEOUT)
+        self.assertFalse(
+            worker.is_alive(), "get_events() a așteptat liniștea în loc să predea ce avea"
+        )
+        return result[0]
+
+    def _buffer(self) -> tuple:
+        """Un buffer valid, cu un singur eveniment, în formatul cititorului."""
+        extended = self.reader._extended
+        return (
+            self.winapi._generate_observed_path_deleted_event(extended=extended),
+            extended,
+        )
+
+    def test_a_real_change_is_delivered_without_waiting_for_silence(self) -> None:
+        self.reader.start()
+        self.addCleanup(self.reader.stop)
+        (self.directory / "nou.bin").write_bytes(b"continut")
+
+        events = self._get_events_in_background()
+
+        self.assertIn("nou.bin", [event.src_path for event in events])
+
+    def test_everything_already_queued_is_delivered_at_once(self) -> None:
+        for _ in range(3):
+            self.reader._buf_queue.put(self._buffer())
+
+        self.assertEqual(len(self._get_events_in_background()), 3)
+        self.assertTrue(self.reader._buf_queue.empty())
+
+    def test_a_queue_refilled_while_drained_does_not_delay_the_delivery(self) -> None:
+        """Ce sosește în timpul golirii rămâne pentru apelul următor."""
+        buffers = self.reader._buf_queue
+        buffers.put(self._buffer())
+        buffers.put(self._buffer())
+        original_get = buffers.get
+
+        def get_and_refill(*args, **kwargs):
+            item = original_get(*args, **kwargs)
+            if buffers.qsize() < 2:
+                buffers.put(self._buffer())
+            return item
+
+        with patch.object(buffers, "get", get_and_refill):
+            events = self._get_events_in_background()
+
+        self.assertEqual(len(events), 3)
+        self.assertFalse(buffers.empty())
+
+    def test_an_empty_buffer_does_not_hide_the_changes_after_it(self) -> None:
+        self.reader._buf_queue.put((b"", self.reader._extended))
+        self.reader._buf_queue.put(self._buffer())
+
+        self.assertEqual(len(self._get_events_in_background()), 1)
+
+    def test_without_changes_it_returns_empty_after_the_timeout(self) -> None:
+        started = time.monotonic()
+
+        self.assertEqual(self.reader.get_events(0.2), [])
+        self.assertGreaterEqual(time.monotonic() - started, 0.15)
 
 
 if __name__ == "__main__":
