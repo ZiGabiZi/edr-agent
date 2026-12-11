@@ -32,11 +32,11 @@ from services.settle_tracker import (
 
 DEFAULT_MONITORED_EXTENSIONS: FrozenSet[str] = frozenset()
 
-# Pe Windows, watchdog 7.1.0 primește trei corecturi: oprirea cititorului de
+# Pe Windows, watchdog 7.1.0 primește patru corecturi: oprirea cititorului de
 # director, care se putea bloca; lista de schimbări cerute, fără data ultimului
-# acces, ca agentul să nu-și vadă propria citire; și predarea schimbărilor când
-# sosesc, ca un fișier scris des să nu le amâne pe ale celorlalte. Motivele:
-# services/watchdog_compat.py.
+# acces, ca agentul să nu-și vadă propria citire; predarea schimbărilor când
+# sosesc, ca un fișier scris des să nu le amâne pe ale celorlalte; și semnalarea
+# notificărilor pierdute. Motivele: services/watchdog_compat.py.
 watchdog_compat.apply()
 
 # Cât de des verifică firul de eliberare dacă tracker-ul are fișiere gata de
@@ -457,6 +457,11 @@ class FileMonitor:
         self._losses_acknowledged = 0
         self._losses_in_report = 0
 
+        # Câte depășiri ale bufferului Windows au intrat deja în zăvor, pe
+        # director. Contorul e al cititorului, deci pornește de la zero la
+        # fiecare programare (_record_dropped_notifications()).
+        self._overflows_recorded: dict = {}
+
         # Hărțile de mai sus le scrie firul de recuperare și le citește firul
         # de heartbeat. Reentrant, pentru că trecerea de recuperare cheamă
         # lost_directories(), care ia și ea lacătul.
@@ -488,6 +493,7 @@ class FileMonitor:
         self._watch_for_directory = {}
         self._reported_lost_directories = set()
         self._identity_for_directory = {}
+        self._overflows_recorded = {}
         self._losses_recorded = 0
         self._losses_acknowledged = 0
         self._losses_in_report = 0
@@ -614,6 +620,7 @@ class FileMonitor:
         watch = self._watch_for_directory.pop(directory, None)
         self._emitter_for_directory.pop(directory, None)
         self._identity_for_directory.pop(directory, None)
+        self._overflows_recorded.pop(directory, None)
 
         if watch is not None:
             self.observer.unschedule(watch)
@@ -646,6 +653,9 @@ class FileMonitor:
             # trecere nu mai programează nimic pe un observer care se oprește.
             if self._recovery_stop.is_set():
                 return recovered
+
+            # Înaintea scoaterii: contorul de depășiri dispare cu cititorul.
+            self._record_dropped_notifications()
 
             for directory in self.lost_directories():
                 self.unwatched_directories.append(directory)
@@ -826,13 +836,48 @@ class FileMonitor:
             and self._recovery_alive()
         )
 
+    def _record_dropped_notifications(self) -> None:
+        """
+        Trece în zăvor depășirile bufferului Windows apărute de la ultimul apel.
+
+        O depășire e o clipă, nu o stare: directorul e din nou urmărit imediat
+        după ea. E însă o pierdere ca aceea a unui director șters și recreat
+        între două heartbeat-uri, deci are același drum: "partial" la cel puțin
+        un heartbeat livrat. Cauza se deosebește doar aici, în log.
+
+        Fișierele schimbate în acel interval nu se recuperează. O cheamă
+        heartbeat-ul și firul de recuperare, deci o rafală continuă scrie cel
+        mult câte o linie la fiecare trecere a lor, nu una la fiecare depășire.
+        """
+        with self._coverage_lock:
+            for directory, emitter in self._emitter_for_directory.items():
+                overflows, last_at = watchdog_compat.notification_overflows(emitter)
+                new = overflows - self._overflows_recorded.get(directory, 0)
+
+                if new <= 0:
+                    continue
+
+                self._overflows_recorded[directory] = overflows
+                self._losses_recorded += 1
+                self.logger.error(
+                    "Windows dropped pending change notifications for %s: "
+                    "%s buffer overflow(s), the last one seen at %s. Files "
+                    "changed in that interval may never be reported. "
+                    "Heartbeat reports monitoring=partial at least once.",
+                    directory,
+                    new,
+                    last_at,
+                )
+
     def lost_directories(self) -> list:
         """
         Directoarele programate care nu mai sunt supravegheate acum.
 
-        Două semne, verificate la fiecare apel:
+        Trei semne, verificate la fiecare apel:
         - emitter-ul lor s-a oprit: watchdog face asta singur când directorul
           supravegheat e șters;
+        - firul care citește schimbările a murit dintr-o eroare a sistemului:
+          emitter-ul rămâne viu, dar nu mai primește nimic, niciodată;
         - la cale nu mai e directorul programat: fie nu mai e niciun director,
           fie e altul, cu altă identitate. Un director mutat sau redenumit își
           păstrează emitter-ul viu pe Windows, dar acesta urmărește directorul
@@ -850,6 +895,7 @@ class FileMonitor:
                 for directory, emitter in self._emitter_for_directory.items()
                 if emitter is None
                 or not emitter.is_alive()
+                or watchdog_compat.reader_failure(emitter) is not None
                 or self._directory_identity(directory)
                 != self._identity_for_directory.get(directory)
             ]
@@ -859,9 +905,13 @@ class FileMonitor:
                     self._reported_lost_directories.add(directory)
                     self._losses_recorded += 1
                     self.logger.warning(
-                        "Monitored directory is no longer watched (deleted, "
-                        "moved or its watcher stopped): %s. Heartbeat reports "
-                        "monitoring=partial until it reappears.",
+                        "Monitored directory is no longer watched (%s): %s. "
+                        "Heartbeat reports monitoring=partial until it is "
+                        "watched again.",
+                        watchdog_compat.reader_failure(
+                            self._emitter_for_directory[directory]
+                        )
+                        or "deleted, moved or its watcher stopped",
                         directory,
                     )
 
@@ -875,8 +925,9 @@ class FileMonitor:
         Trei părți: unwatched_directories (lipsea la pornire, sau firul de
         recuperare l-a scos după ce s-a pierdut), lost_directories() (s-a
         pierdut după ultima trecere a firului de recuperare) și zăvorul
-        pierderilor nelivrate. Primele două se golesc singure când directorul
-        reapare, în cel mult recovery_poll_seconds.
+        pierderilor nelivrate, în care intră și depășirile bufferului Windows.
+        Primele două se golesc singure când directorul reapare, în cel mult
+        recovery_poll_seconds.
 
         Zăvorul face ca orice pierdere să ajungă pe server, oricât de scurtă:
         un director șters și recreat între două heartbeat-uri e recuperat
@@ -890,6 +941,7 @@ class FileMonitor:
         evaluare întoarce False.
         """
         with self._coverage_lock:
+            self._record_dropped_notifications()
             # lost_directories() întâi: poate adăuga în zăvor o pierdere nouă,
             # pe care rezultatul de acum o și raportează.
             complete = not self.lost_directories() and not self.unwatched_directories

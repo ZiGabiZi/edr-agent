@@ -62,7 +62,7 @@ class IsolationTests(unittest.TestCase):
                 if isinstance(node, ast.Import):
                     names = [alias.name for alias in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                    names = [node.module]
+                    names = [node.module or ""]
                 else:
                     continue
                 for name in names:

@@ -1,8 +1,9 @@
 """
 Corecturile peste watchdog 7.1.0 (services/watchdog_compat.py): oprirea
-cititorului, lista de schimbări cerute, fără data ultimului acces, și predarea
-schimbărilor fără să aștepte liniștea. Efectul ultimelor două pe lanțul real e
-verificat în tests/test_file_pipeline_end_to_end.py.
+cititorului, lista de schimbări cerute, fără data ultimului acces, predarea
+schimbărilor fără să aștepte liniștea și semnalarea notificărilor pierdute.
+Efectul lor pe lanțul real e verificat în tests/test_file_pipeline_end_to_end.py
+(a doua și a treia) și tests/test_monitoring_state.py (a patra).
 
 Cursa de la oprire e rară, deci nu se poate aștepta într-un test. Se reproduce
 determinist: prima anulare se pierde, exact ce se întâmplă când CancelIoEx
@@ -11,12 +12,14 @@ oprirea originală, firul rămâne blocat până la următoarea schimbare din
 director, iar oprirea nu se mai întoarce.
 """
 
+import ctypes
 import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from watchdog.version import VERSION_STRING
@@ -28,7 +31,8 @@ class WatchdogVersionTests(unittest.TestCase):
     def test_the_installed_watchdog_is_the_one_the_patch_was_checked_against(self) -> None:
         """
         Dacă pică: watchdog s-a schimbat. Verifică dacă winapi.DirectoryChangeReader
-        mai are cursa la oprire și dacă get_events() mai așteaptă liniștea,
+        mai are cursa la oprire, dacă get_events() mai așteaptă liniștea și dacă
+        un buffer gol sau un fir cititor mort tot nu lasă nicio urmă,
         actualizează sau scoate corecturile, apoi PATCHED_WATCHDOG_VERSION.
         """
         self.assertEqual(VERSION_STRING, watchdog_compat.PATCHED_WATCHDOG_VERSION)
@@ -213,6 +217,159 @@ class ReaderDeliveryTests(unittest.TestCase):
 
         self.assertEqual(self.reader.get_events(0.2), [])
         self.assertGreaterEqual(time.monotonic() - started, 0.15)
+
+
+@unittest.skipUnless(os.name == "nt", "cititorul ReadDirectoryChangesW e specific Windows")
+class LostNotificationTests(unittest.TestCase):
+    """Bufferul umplut și firul cititor mort, pe cititorul real."""
+
+    ERROR_NOTIFY_ENUM_DIR = 1022
+
+    def setUp(self) -> None:
+        from watchdog.observers import winapi
+
+        self.winapi = winapi
+        self.assertTrue(watchdog_compat.apply())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+
+    def _reader(self):
+        reader = self.winapi.DirectoryChangeReader(str(self.directory), recursive=True)
+        self.addCleanup(reader.stop)
+        return reader
+
+    @staticmethod
+    def _emitter(reader) -> SimpleNamespace:
+        return SimpleNamespace(_reader=reader)
+
+    def test_a_burst_larger_than_the_buffer_is_counted(self) -> None:
+        """
+        Depășire adevărată: cititorul e ținut pe loc după prima citire, iar
+        Windows primește mai multe schimbări decât încap într-un buffer mic.
+        """
+        entered, release = threading.Event(), threading.Event()
+        original = watchdog_compat._original_run_inner
+        reads = []
+
+        def hold_after_the_first_read(reader, handle, buffer, nbytes) -> None:
+            if len(reads) == 1:
+                entered.set()
+                release.wait(10)
+            original(reader, handle, buffer, nbytes)
+            reads.append(nbytes.value)
+
+        with (
+            patch.object(watchdog_compat, "reader_buffer_size", return_value=4096),
+            patch.object(watchdog_compat, "_original_run_inner", hold_after_the_first_read),
+        ):
+            reader = self._reader()
+            reader.start()
+            time.sleep(0.2)
+            (self.directory / "prima.bin").write_bytes(b"x")
+            self.assertTrue(entered.wait(5))
+            for index in range(200):
+                (self.directory / f"rafala-{index:03d}.bin").write_bytes(b"x")
+            release.set()
+
+            deadline = time.monotonic() + 5
+            while not watchdog_compat.notification_overflows(self._emitter(reader))[0]:
+                self.assertLess(time.monotonic(), deadline, "depășirea n-a fost numărată")
+                reader.get_events(0.1)
+
+            self.assertIn(0, reads)
+            reader.stop()
+
+        _, last_at = watchdog_compat.notification_overflows(self._emitter(reader))
+        self.assertIsNotNone(last_at)
+
+    def test_a_normal_start_counts_no_overflow(self) -> None:
+        """Semnalul de pornire e tot un buffer gol, dar nu e o pierdere."""
+        reader = self._reader()
+        reader.start()
+        time.sleep(0.2)
+        (self.directory / "nou.bin").write_bytes(b"x")
+
+        self.assertTrue(reader.get_events(5))
+        self.assertEqual(
+            watchdog_compat.notification_overflows(self._emitter(reader)), (0, None)
+        )
+
+    def test_a_dead_reader_is_reported_with_its_reason(self) -> None:
+        def fail(*_args) -> None:
+            raise OSError(None, "simulata", None, self.ERROR_NOTIFY_ENUM_DIR)
+
+        with (
+            patch.object(watchdog_compat, "_original_run_inner", fail),
+            patch.object(threading, "excepthook"),
+        ):
+            reader = self._reader()
+            reader.start()
+            reader_thread = reader._reader_thread
+            assert reader_thread is not None
+            reader_thread.join(5)
+
+        reason = watchdog_compat.reader_failure(self._emitter(reader))
+        assert reason is not None
+        self.assertIn(str(self.ERROR_NOTIFY_ENUM_DIR), reason)
+
+    def test_a_live_and_a_stopped_reader_are_not_failures(self) -> None:
+        reader = self._reader()
+        self.assertIsNone(watchdog_compat.reader_failure(self._emitter(reader)))
+        reader.start()
+        self.assertIsNone(watchdog_compat.reader_failure(self._emitter(reader)))
+        reader.stop()
+        self.assertIsNone(watchdog_compat.reader_failure(self._emitter(reader)))
+
+    def test_an_emitter_without_a_reader_reports_nothing(self) -> None:
+        self.assertIsNone(watchdog_compat.reader_failure(object()))
+        self.assertEqual(watchdog_compat.notification_overflows(object()), (0, None))
+
+    def test_only_local_volumes_get_the_large_buffer(self) -> None:
+        """Pe rețea, peste 64 KB apelul pică; necunoscutul e tratat la fel."""
+        expected = {
+            2: watchdog_compat.LOCAL_BUFFER_SIZE,  # amovibil
+            3: watchdog_compat.LOCAL_BUFFER_SIZE,  # fix
+            6: watchdog_compat.LOCAL_BUFFER_SIZE,  # disc RAM
+            0: self.winapi.BUFFER_SIZE,  # necunoscut
+            1: self.winapi.BUFFER_SIZE,  # fără rădăcină
+            4: self.winapi.BUFFER_SIZE,  # rețea
+            5: self.winapi.BUFFER_SIZE,  # CD-ROM
+        }
+        for drive_type, size in expected.items():
+            with (
+                self.subTest(drive_type=drive_type),
+                patch.object(watchdog_compat, "_drive_type", return_value=drive_type),
+            ):
+                self.assertEqual(
+                    watchdog_compat.reader_buffer_size(str(self.directory)), size
+                )
+
+        self.assertLessEqual(self.winapi.BUFFER_SIZE, 64 * 1024)
+
+    def test_the_buffer_is_ready_before_the_reader_starts(self) -> None:
+        """
+        Pregătit la prima citire, după ce start() s-a întors, bufferul lărgea
+        intervalul în care schimbările se pierd.
+        """
+        reader = self._reader()
+        self.assertEqual(
+            len(vars(reader)["_edr_buffer"]),
+            watchdog_compat.reader_buffer_size(str(self.directory)),
+        )
+
+    def test_only_the_received_bytes_are_copied(self) -> None:
+        """Și numai ei: un zero în mijloc nu taie datele."""
+        buffer = watchdog_compat._new_reader_buffer(watchdog_compat.LOCAL_BUFFER_SIZE)
+        ctypes.memmove(buffer, b"a\x00b\x00c", 5)
+
+        with patch.object(
+            watchdog_compat.ctypes, "string_at", wraps=ctypes.string_at
+        ) as string_at:
+            self.assertEqual(buffer.raw[:5], b"a\x00b\x00c")
+            self.assertEqual(buffer.raw[:0], b"")
+
+        self.assertEqual([call.args[1] for call in string_at.call_args_list], [5, 0])
 
 
 if __name__ == "__main__":

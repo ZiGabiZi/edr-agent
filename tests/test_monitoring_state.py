@@ -13,6 +13,10 @@ supravegheată doar în parte.
 
 Recuperarea închide drumul înapoi: un director care apare sau reapare după
 pornire intră sub observer, iar starea revine la "active" fără repornire.
+
+Ultimele două pierderi sunt ale cititorului Windows: notificările aruncate când
+i se umple bufferul și firul lui mort, cu emitter-ul încă viu. Amândouă lăsau
+starea "active".
 """
 
 import logging
@@ -26,6 +30,7 @@ from typing import Any
 from unittest.mock import patch
 
 import agent
+from services import watchdog_compat
 from services.event_spool import EventSpoolError
 from services.file_monitor import FileMonitor
 from services.transport import TransportError
@@ -266,13 +271,9 @@ def _wait_for(condition, timeout: float = 5.0) -> bool:
     return condition()
 
 
-class DirectoryRecoveryTests(unittest.TestCase):
+class _RealMonitorCase(unittest.TestCase):
     """
-    Pe FileMonitor real și pe disc real: directorul apare sau reapare DUPĂ
-    pornire, iar firul de recuperare îl pune din nou sub observer.
-
-    Înainte, zona rămânea parțială până la repornirea agentului: start()
-    programa o singură dată, iar emitter-ul oprit la ștergere nu revenea.
+    FileMonitor real, pe disc real, cu două directoare existente și unul lipsă.
 
     Testele cu fir folosesc o cadență scurtă, ca să dovedească drumul real;
     cele cu cadență lungă cheamă recover_directories_once() direct, ca o
@@ -332,6 +333,16 @@ class DirectoryRecoveryTests(unittest.TestCase):
             )
         )
         self.assertTrue(reported, f"no file event from {directory}")
+
+
+class DirectoryRecoveryTests(_RealMonitorCase):
+    """
+    Directorul apare sau reapare DUPĂ pornire, iar firul de recuperare îl pune
+    din nou sub observer.
+
+    Înainte, zona rămânea parțială până la repornirea agentului: start()
+    programa o singură dată, iar emitter-ul oprit la ștergere nu revenea.
+    """
 
     def test_a_directory_created_after_start_turns_the_heartbeat_active(self) -> None:
         monitor = self._start([self.kept, self.late], recovery_poll_seconds=0.05)
@@ -484,6 +495,100 @@ class DirectoryRecoveryTests(unittest.TestCase):
 
 
 _DELIVERED = {"status": "ok", "directive": {"action": "none"}}
+
+
+@unittest.skipUnless(os.name == "nt", "cititorul ReadDirectoryChangesW e specific Windows")
+class WindowsReaderLossTests(_RealMonitorCase):
+    """Bufferul umplut și firul cititor mort, până la starea din heartbeat."""
+
+    def _overflow(self, monitor: FileMonitor, directory: str) -> None:
+        """Ce pune watchdog în coadă la o depășire: un buffer gol."""
+        emitter = monitor._emitter_for_directory[directory]
+        before, _ = watchdog_compat.notification_overflows(emitter)
+        emitter._reader._buf_queue.put((b"", True))
+        self.assertTrue(
+            _wait_for(
+                lambda: watchdog_compat.notification_overflows(emitter)[0] == before + 1
+            )
+        )
+
+    def _kill_reader(self, monitor: FileMonitor, directory: str):
+        """O singură eroare a apelului, apoi totul merge normal."""
+        emitter = monitor._emitter_for_directory[directory]
+        reader_thread = emitter._reader._reader_thread
+
+        # Firul așteaptă deja în apelul real; schimbarea îl scoate, iar apelul
+        # următor pică.
+        def fail(*_args) -> None:
+            raise OSError(None, "simulata", None, 1022)
+
+        with (
+            patch.object(watchdog_compat, "_original_run_inner", fail),
+            patch.object(threading, "excepthook"),
+        ):
+            with open(os.path.join(directory, "declanseaza.txt"), "w") as handle:
+                handle.write("x")
+            reader_thread.join(5)
+
+        self.assertFalse(reader_thread.is_alive())
+        return emitter
+
+    def test_an_overflow_turns_one_delivered_heartbeat_partial(self) -> None:
+        monitor = self._start([self.kept, self.doomed], recovery_poll_seconds=3600)
+        self.assertEqual(_assess(object(), monitor, _Alive()), "active")
+
+        with self.assertLogs(_SILENT, level="ERROR") as logs:
+            self._overflow(monitor, self.doomed)
+            self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+            # Nelivrată: rămâne în zăvor, fără a doua linie în log.
+            self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(self.doomed, logs.output[0])
+
+        agent.acknowledge_monitoring_delivery(monitor, "partial")
+        self.assertEqual(_assess(object(), monitor, _Alive()), "active")
+
+        self._overflow(monitor, self.doomed)
+        self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+
+    def test_an_overflow_survives_the_replacement_of_its_reader(self) -> None:
+        """Directorul se pierde și revine înainte de heartbeat: contorul dispare cu el."""
+        monitor = self._start([self.kept, self.doomed], recovery_poll_seconds=3600)
+        self._overflow(monitor, self.doomed)
+        os.rename(self.doomed, os.path.join(self.root.name, "moved"))
+        os.mkdir(self.doomed)
+
+        with self.assertLogs(_SILENT, level="ERROR") as logs:
+            self.assertEqual(monitor.recover_directories_once(), [self.doomed])
+        self.assertTrue(any("buffer overflow" in line for line in logs.output))
+
+        # Cititorul nou numără de la zero, iar o depășire a lui se vede.
+        self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+        agent.acknowledge_monitoring_delivery(monitor, "partial")
+        self._overflow(monitor, self.doomed)
+        self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+
+    def test_a_dead_reader_is_a_lost_directory(self) -> None:
+        monitor = self._start([self.kept, self.doomed], recovery_poll_seconds=3600)
+        emitter = self._kill_reader(monitor, self.doomed)
+
+        # De ce nu ajungea verificarea veche: emitter-ul încă trăiește.
+        self.assertTrue(emitter.is_alive())
+        with self.assertLogs(_SILENT, level="WARNING") as logs:
+            self.assertEqual(monitor.lost_directories(), [self.doomed])
+        self.assertIn("1022", logs.output[0])
+        self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+
+    def test_a_dead_reader_is_replaced_and_files_are_seen_again(self) -> None:
+        monitor = self._start([self.kept, self.doomed], recovery_poll_seconds=3600)
+        self._kill_reader(monitor, self.doomed)
+
+        self.assertEqual(monitor.recover_directories_once(), [self.doomed])
+        self.assertEqual(_assess(object(), monitor, _Alive()), "partial")
+        agent.acknowledge_monitoring_delivery(monitor, "partial")
+        self.assertEqual(_assess(object(), monitor, _Alive()), "active")
+        self._assert_files_are_reported_from(self.doomed)
 
 
 class LossDeliveryTests(unittest.TestCase):
@@ -754,7 +859,7 @@ class RunAgentWiringTests(unittest.TestCase):
             agent.run_agent()
 
         heartbeat_mock.assert_called_once()
-        return heartbeat_mock.call_args.kwargs
+        return dict(heartbeat_mock.call_args.kwargs)
 
     def test_a_spool_that_does_not_open_is_reported(self) -> None:
         def failing_spool(journal):
@@ -786,7 +891,7 @@ class RunAgentWiringTests(unittest.TestCase):
         )
 
         delivered = kwargs.get("monitoring_delivered")
-        self.assertIsNotNone(delivered)
+        assert delivered is not None
         self.assertIsNot(delivered, agent._no_monitoring_acknowledgement)
         delivered("partial")
 

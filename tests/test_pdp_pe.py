@@ -8,6 +8,7 @@ fișier tăiat) se construiesc în memorie din fixture-uri.
 
 import struct
 import unittest
+from typing import Tuple
 
 from pdp import measures, pe
 from pdp.schema import (
@@ -41,7 +42,7 @@ SIZE_OF_IMAGE = OPTIONAL_HEADER + 56
 SIZE_OF_HEADERS = OPTIONAL_HEADER + 60
 
 
-def _patched_pe(name: str, **fields: int) -> bytes:
+def _patched_pe(name: str, **fields: Tuple[int, int]) -> bytes:
     data = bytearray(fixture(name))
     for offset, value in fields.values():
         struct.pack_into("<I", data, offset, value)

@@ -1212,17 +1212,23 @@ greșit, iar responsabilitatea e a celui care a publicat-o.
   repornire: agentul pune directorul înapoi sub observer când reapare, deci
   perechea `-> partial` / `partial -> active` din aceeași incarnare
   delimitează fereastra neacoperită, iar endpoint-ul se exclude sau se declară
-  pentru acea fereastră. Evenimentul e emis de server la schimbarea câmpului
-  `monitoring` din heartbeat și e persistat cu eticheta rulării. Registrul de
+  pentru acea fereastră. **Excepția e rafala care a umplut bufferul Windows:**
+  acolo supravegherea n-a fost întreruptă, dar notificările adunate s-au
+  pierdut, iar golul e înainte de `-> partial`, cel mult până la heartbeat-ul
+  livrat dinaintea lui. Numărul fișierelor pierdute nu se știe. Pe fir cele
+  două cazuri arată la fel; cauza, directorul și ora sunt în logul agentului,
+  care se păstrează cu rularea. Evenimentul e emis de server la schimbarea
+  câmpului `monitoring` din heartbeat și e persistat cu eticheta rulării. Registrul de
   agenți e volatil (§9.5), așa că starea curentă nu ajunge pentru o rulare deja
   încheiată. Ambele se citesc prin `GET /api/agents/monitoring?run_id=…`, cu
   secretul de operator. Rutele publice nu le arată (AUTH.md §6).
 
   **Ce poate afirma câmpul: defecte, nu sabotaj.** `monitoring` e declarat de
   agent despre el însuși. Un **defect** e o defecțiune fără intenție: spool-ul
-  nu se deschide, un director lipsește, un fir moare. Agentul e onest și o
-  raportează. **Sabotajul** e oprirea intenționată a supravegherii de către
-  cineva care controlează endpoint-ul. Acela poate opri pipeline-ul și lăsa
+  nu se deschide, un director lipsește, un fir moare, sistemul aruncă
+  notificări. Agentul e onest și o raportează. **Sabotajul** e oprirea
+  intenționată a supravegherii de către cineva care controlează endpoint-ul.
+  Acela poate opri pipeline-ul și lăsa
   heartbeat-ul să trimită în continuare `active`. Deci un `active` nu dovedește
   supraveghere. Arată doar că agentul nu a detectat la el niciun defect. O
   rulare fără `agent_monitoring_changed` e curată de defecte, nu și de

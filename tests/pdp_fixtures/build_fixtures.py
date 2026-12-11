@@ -554,8 +554,9 @@ IN_MEMORY = {
 def build_msi() -> None:
     """custom_actions.msi: trei acțiuni personalizate (VBScript în tabelă, DLL
     din Binary, setarea unui director) și pe_plain.dll în tabela Binary."""
-    import msilib
-    from msilib import schema
+    # msilib a ieșit din biblioteca standard în Python 3.13.
+    import msilib  # type: ignore[import-not-found]
+    from msilib import schema  # type: ignore[import-not-found]
 
     path = HERE / "custom_actions.msi"
     database = msilib.init_database(

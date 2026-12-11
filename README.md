@@ -132,7 +132,8 @@ serverului. Server căzut, rețea picată, agent oprit brusc: evenimentele aște
 **Heartbeat-ul spune dacă endpoint-ul chiar e supravegheat.** La fiecare
 heartbeat agentul verifică observer-ul, firele conductei și fiecare director
 configurat, și trimite câmpul `monitoring`: `active`, `partial` (o parte din
-directoare lipsește), `spool_unavailable`, `monitor_unavailable` sau `stopped`.
+directoare lipsește sau Windows a aruncat notificări necitite),
+`spool_unavailable`, `monitor_unavailable` sau `stopped`.
 Un director șters și recreat e pus singur înapoi sub observer, iar starea revine
 la `active` fără repornire. Fără câmpul ăsta, un agent viu cu conducta oprită ar
 arăta exact ca unul liniștit.
@@ -309,7 +310,7 @@ citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
 
 ### Testele
 
-438 de teste, fără rețea și fără server:
+450 de teste, fără rețea și fără server:
 
 ```bash
 .venv\Scripts\python.exe -m unittest discover -s tests
@@ -385,7 +386,11 @@ scriere schimbă data scrierii sau mărimea, care rămân cerute, deci nu se pie
 nicio modificare de conținut. A treia privește momentul predării: watchdog preda
 schimbările abia după o secundă de liniște în toată zona, deci un singur fișier
 scris la fiecare 0,3 s le ascundea pe toate celelalte, cu starea `active`. Acum
-se predau când sosesc, iar liniștea se judecă pe fiecare fișier, cu plafon.
+se predau când sosesc, iar liniștea se judecă pe fiecare fișier, cu plafon. A
+patra face vizibile două pierderi tăcute: notificările aruncate când se umple
+bufferul Windows și firul cititor mort, după care agentul nu mai vedea nimic,
+tot cu starea `active`. Amândouă dau acum `partial`, iar cititorul mort e
+înlocuit. Pe discurile locale bufferul e de 1 MiB în loc de 64.000 de octeți.
 
 **`pdp/` e verificat și pe fișiere reale, nu doar pe ale lui.** Cititorul de
 `msi` e scris după implementarea Wine, pentru că formatul intern al tabelelor nu
@@ -470,14 +475,14 @@ nu se raportează. Scanarea inițială e un pas viitor.
 **Ștergerile.** Agentul raportează crearea, modificarea și mutarea în zonă, dar
 nu ștergerea sau mutarea în afara ei.
 
-**Rafala care umple bufferul Windows.** Sistemul ține notificările necitite
-într-un buffer de 64.000 de octeți. Dacă se umple înainte ca agentul să-l
-citească, Windows aruncă tot ce era în el, iar watchdog 7.1.0 nu anunță
-pierderea: fișierele acelea nu sunt raportate, iar starea rămâne `active`. La
-viteza obișnuită a cititorului nu s-a întâmplat (10.000 din 10.000). Cu cititorul
-ținut pe loc trei secunde, dintr-o rafală de 2000 de fișiere n-a fost văzut
-niciunul, iar cele de după ea au fost. Pasul următor e ca pierderea să fie
-semnalată; fișierele le-ar recupera scanarea zonei.
+**Recuperarea fișierelor dintr-o rafală pierdută.** Windows ține notificările
+necitite într-un buffer; dacă se umple, aruncă tot ce era în el. Pierderea e
+semnalată: directorul și ora în log, `partial` la cel puțin un heartbeat livrat.
+Fișierele din ea rămân însă neraportate până la următoarea lor schimbare; le-ar
+recupera scanarea zonei. Cu bufferul vechi, de 64.000 de octeți, opt procese care
+redenumeau fișiere cu nume lungi l-au umplut de 18 ori în 17 secunde, iar 2
+fișiere din 304 puse între timp n-au fost văzute. Cu 1 MiB, nicio depășire în
+patru rulări, dar o rafală mai mare îl poate umple și pe acela.
 
 **TLS.** Cheia de API circulă în clar. Partea de agent nu e doar schimbarea
 schemei în URL: `requests` validează împotriva pachetului `certifi`, nu a
