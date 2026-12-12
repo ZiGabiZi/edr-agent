@@ -39,7 +39,7 @@ citită drept rezultat.
 | §3.7 banda minimă la T0 | livrat (P2.6), fără escaladare reală |
 | §4 oracolul, categoriile, frontiera | definit; motorul e proiectat în `PROTOCOL.md` §3 și nu există încă în cod |
 | §5 rata de detecție | definit; depinde de oracol |
-| §6 costul observației | `settle_wait_ms` și `hash_duration_ms` livrate; latența per treaptă nu există fără trepte |
+| §6 costul observației | `settle_wait_ms` și `hash_duration_ms` livrate; latența per treaptă nu există fără trepte; ceasurile mașinilor nu sunt sincronizate (§6.1) |
 | §7 precizia numărătorului | livrat (pașii 1.3a, 1.3b), cu stadiul la §7.5 |
 | §8 ce se declară lângă cifră | parțial automat: blocurile `run`, `reputation`, `prevalence`, `band`; restul se declară de mână |
 | §9 rularea de măsurătoare | livrat (pasul 1.4) |
@@ -804,6 +804,33 @@ convenție, și se păstrează și aici.
 Niciuna nu e octet divulgat. Toate sunt intrări în funcția de cost din §L2.7 —
 motiv pentru care se instrumentează odată cu treapta pe care o măsoară, nu la
 evaluare.
+
+### 6.1 Ceasurile agentului și ale serverului
+
+O durată se măsoară pe ceasul unei singure mașini. Orele agentului și ale
+serverului nu se scad între ele.
+
+Mașinile virtuale ale montajului nu-și sincronizează ceasul. N-au acces la
+internet, iar sincronizarea VMware Tools corectează doar câteva milisecunde pe
+minut. Măsurat pe 12 decembrie 2026, față de gazdă, cu o precizie de ±5 ms:
+serverul era cu 779 ms în urmă, iar un endpoint cu 18 ms înainte. Serverul era
+deci cu aproximativ 0,8 s în urma agentului. Diferența se fixează la pornirea
+fiecărei mașini, deci se poate schimba de la o pornire la alta, iar pentru
+celelalte endpoint-uri nu e măsurată.
+
+Ce urmează din asta:
+- `received_at − occurred_at` nu e o măsură. Poate ieși mai mică decât timpul
+  pe care agentul l-a petrecut cu fișierul, chiar negativă.
+- `settle_wait_ms` și `hash_duration_ms` rămân valabile: amândouă se măsoară pe
+  agent, cu ceasul lui monoton.
+- O cronologie care amestecă ore de pe agent cu ore de pe server poate inversa
+  ordinea a două întâmplări aflate la mai puțin de o secundă una de alta. La fel
+  orele de pe endpoint-uri diferite, între ele.
+- Latența per treaptă, când va exista, se măsoară tot pe o singură mașină: durata
+  analizei pe server, sau drumul dus-întors văzut de agent pe ceasul lui.
+
+O sincronizare exactă ar cere ca gazda să fie server de timp pentru mașinile
+virtuale. Nu e făcută; până atunci, regula de mai sus ține.
 
 ---
 
