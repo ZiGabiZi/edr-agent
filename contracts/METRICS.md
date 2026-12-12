@@ -591,6 +591,14 @@ deciziile stocate și dacă ele coincid cu tabelul (`stored_matches_table` — u
 tabel schimbat sub o rulare deja făcută ar descrie altă politică decât cea care a
 decis).
 
+**Coincid eveniment cu eveniment, nu pe totaluri.** Fiecare decizie stocată se
+compară cu decizia tabelului declarat pentru dispoziția evenimentului și
+„văzut înainte" din rândul lui. `stored_mismatches` numără evenimentele care nu
+se potrivesc, iar `stored_matches_table` e adevărat doar când numărul e zero. Un
+rând scris sub altă politică decât cea declarată e și el o nepotrivire.
+Verificarea nu poate prinde un „văzut înainte" greșit, pentru că îl ia din
+același rând: acesta se verifică față de registrul de prevalență (§3.6).
+
 **Două politici, pre-înregistrate amândouă.** `t0-min-1`, cea declarată și
 stocată, și `t0-min-1-strict`, care tratează `known_software` ca `unknown`. A
 doua se calculează din aceleași celule. Scrise amândouă înainte de măsurătoare,
@@ -614,6 +622,18 @@ fără eveniment, iar următoarea lui sosire primea `inherit` în loc de `escala
 Politica `t0-min-1` nu se schimbă. Rularea `masuratoare-2.5-parc-esalonat-r2`,
 făcută cu ordinea veche, are `inherited_without_escalation` = 0, deci nicio
 decizie a ei nu vine de aici.
+
+**Corectat pe 12 decembrie 2026, înaintea oricărei rulări cu T1.**
+`stored_matches_table` compara până atunci totalurile pe decizie, nu deciziile.
+Două decizii greșite care se compensează treceau: o primă vedere stocată
+`inherit` și a doua stocată `escalate` dau aceleași totaluri ca ordinea
+corectă, iar `inherited_without_escalation` rămâne 0, pentru că conținutul are
+totuși un `escalate`. Politica `t0-min-1` nu se schimbă. Pentru rularea
+`masuratoare-2.5-parc-esalonat-r2`, deciziile au fost recalculate una câte una
+din copia bazei de date: 5.784 de evenimente cu amprentă, 1.494 de conținuturi
+distincte, 589 escaladate, zero decizii greșite, zero valori „văzut înainte"
+greșite, zero evenimente fără rând de bandă și zero moșteniri fără escaladare.
+Rezultatele ei pentru bandă rămân valabile.
 
 **Criteriile de infirmare 1 și 5 au aici doar o margine superioară.** Ce
 escaladează la T0 e plafonul pentru ce ajunge la T2 și pentru ce se poate abține
@@ -1195,8 +1215,8 @@ greșit, iar responsabilitatea e a celui care a publicat-o.
 - dacă numărătorul e măsurat sau estimat, și — când e estimat lângă o
   contabilizare nenulă — motivul (§7.5)
 - politica activă și calibrarea parametrului de cost; de la P2.6, politica
-  benzii minime (`band.declared_policy`), contorul `hold` și golul
-  `inherited_without_escalation` (§3.7)
+  benzii minime (`band.declared_policy`), contorul `hold`, golul
+  `inherited_without_escalation` și nepotrivirile `stored_mismatches` (§3.7)
 - pentru afirmații despre rate: marginea superioară din §4.3
 - **amprenta instantaneului de reputație**, sursele consultate cu versiunile
   lor, și **brațul ablației** — rece sau semiînzestrat (§8.1)
