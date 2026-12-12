@@ -40,6 +40,10 @@ Alegeri de implementare:
     - O singură conexiune partajată (check_same_thread=False) serializată
       printr-un threading.Lock propriu — simplu și suficient pentru
       debitul de evenimente al unui singur agent.
+    - Orice eroare SQLite într-o scriere anulează tranzacția înainte de a
+      ridica EventSpoolError. sqlite3 deschide singur o tranzacție la prima
+      modificare, iar conexiunea e partajată: fără rollback, ce reușise
+      înaintea erorii ar fi confirmat de următorul commit, de pe orice thread.
 """
 
 import json
@@ -124,7 +128,28 @@ class EventSpool:
                 self._evict_oldest_if_full_locked()
                 self._connection.commit()
             except sqlite3.Error as error:
+                self._rollback_quietly_locked()
                 raise EventSpoolError(f"Could not enqueue event: {error}") from error
+
+    def _rollback_quietly_locked(self) -> None:
+        """
+        Anulează tranzacția deschisă implicit de sqlite3 după o eroare.
+
+        Fără ea, modificările reușite înaintea erorii rămân în tranzacția
+        conexiunii partajate: peek_batch() le vede deja, iar următorul
+        commit() le confirmă. O adăugare raportată ca eșuată ar ajunge
+        astfel pe disc și la server. După erori precum SQLITE_FULL sau
+        SQLITE_IOERR, SQLite poate lăsa tranzacția parțial aplicată și cere
+        ROLLBACK explicit: https://www.sqlite.org/lang_transaction.html
+
+        Un eșec al rollback-ului doar se loghează: apelantul ridică oricum
+        eroarea originală, care spune ce s-a întâmplat de fapt.
+        Trebuie apelată doar cu _lock deținut.
+        """
+        try:
+            self._connection.rollback()
+        except sqlite3.Error as rollback_error:
+            self.logger.error("Event spool rollback failed: %s", rollback_error)
 
     def _evict_oldest_if_full_locked(self) -> None:
         """
@@ -196,6 +221,7 @@ class EventSpool:
                 )
                 self._connection.commit()
             except sqlite3.Error as error:
+                self._rollback_quietly_locked()
                 raise EventSpoolError(
                     f"Could not delete spooled event {row_id}: {error}"
                 ) from error
@@ -210,6 +236,7 @@ class EventSpool:
                 )
                 self._connection.commit()
             except sqlite3.Error as error:
+                self._rollback_quietly_locked()
                 raise EventSpoolError(
                     f"Could not update spooled event {row_id}: {error}"
                 ) from error
