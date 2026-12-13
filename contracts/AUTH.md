@@ -18,13 +18,23 @@ contractul de fir nu le modelează. Un `Authorization` n-ar fi avut unde să
 | Antet | Cine îl trimite | Când |
 |---|---|---|
 | `X-Agent-Key` | agentul | la fiecare scriere, și la re-înregistrare |
-| `X-Enrollment-Secret` | agentul | doar la prima înrolare |
-| `X-Enrollment-Secret` | operatorul | la rutele de operator: `POST /api/runs/{eticheta}` și `GET /api/agents/monitoring` |
+| `X-Enrollment-Secret` | agentul | doar la prima înrolare (și la recuperare, §3) |
+| `X-Operator-Secret` | operatorul | la rutele de operator: `POST /api/runs/{eticheta}` și `GET /api/agents/monitoring` |
 
-Al treilea rând e o reutilizare declarată, nu o scăpare: secretul de înrolare e
-singura credențială de nivel de operator care există. Un secret propriu de
-operator și de analist o înlocuiește odată cu închiderea rutelor de citire
-(edr-server#12, edr-server#9).
+Cele două secrete sunt separate deliberat (edr-server#12), fiindcă au autorități
+diferite. Secretul de înrolare spune „ai voie să aduci o mașină în parc”.
+Secretul de operator spune „ai voie să schimbi înțelesul datelor de
+măsurătoare” și „ai voie să vezi ce mașini sunt oarbe”. Niciunul nu deschide ce
+deschide celălalt. Separarea permite și rotirea secretului de înrolare fără să
+se închidă accesul la rulări (§6). Secretul de operator nu ajunge niciodată pe
+un endpoint.
+
+Un secret de operator identic cu cel de înrolare închide rutele de operator, cu
+eroare în logul serverului: ar reface prin configurare exact cuplajul pe care
+separarea îl desface.
+
+Rutele de citire rămân deschise; un secret de analist e pasul care le închide
+(edr-server#9).
 
 Agentul mai trimite trei antete, `X-Agent-Wire-Attempted-Bytes`,
 `X-Agent-Wire-Delivered-Bytes` și `X-Agent-Instance-Id`. Nu autentifică nimic:
@@ -32,6 +42,8 @@ sunt contabilitatea de fir, definite în `METRICS.md` §7.1.
 
 Numele sunt definite în două locuri care trebuie să coincidă:
 `edr-server/app/services/auth_service.py` și `edr-agent/services/transport.py`.
+`X-Operator-Secret` există doar pe server, fiindcă agentul nu folosește rutele
+de operator.
 
 Deliberat **nu** `Authorization: Bearer`. Schema Bearer poartă în practică
 semantică de token cu expirare și conținut verificabil prin semnătură. Aici e o
@@ -48,8 +60,8 @@ adevărul despre mecanism.
 | `/api/agents/register` | POST | secret de înrolare **sau** cheie de agent | cheia trebuie să fie a `agent_id`-ului cerut |
 | `/api/agents/{id}/heartbeat` | POST | cheie de agent | cheia trebuie să fie a lui `{id}` |
 | `/api/events` | POST | cheie de agent | cheia trebuie să fie a lui `agent_id` din corp |
-| `/api/runs/{eticheta}` | POST | secret de operator (azi, cel de înrolare) | eticheta nu poate fi refolosită (409) |
-| `/api/agents/monitoring` | GET | secret de operator (azi, cel de înrolare) | — |
+| `/api/runs/{eticheta}` | POST | secret de operator | eticheta nu poate fi refolosită (409) |
+| `/api/agents/monitoring` | GET | secret de operator | — |
 | `/api/agents` | GET | **nimic** | gaură cunoscută, vezi §6 |
 | `/api/events` | GET | **nimic** | gaură cunoscută, vezi §6 |
 | `/api/metrics/disclosure` | GET | **nimic** | gaură cunoscută, vezi §6 |
@@ -89,6 +101,12 @@ memorie volatilă, prima repornire a serverului ar fi blocat tot parcul afară.
 
 Se reprovizionează un secret de înrolare pe mașină. Următoarea înregistrare
 emite o cheie nouă, iar cea veche devine invalidă în aceeași clipă.
+
+Reemiterea e păstrată deliberat: e singura cale de recuperare fără intervenție
+manuală pe server. Prețul e declarat în §6: cine are secretul de înrolare poate
+face același lucru pentru orice `agent_id`. De aceea secretul de înrolare se
+rotește după fiecare val de instalări, iar pentru o recuperare se pune temporar
+unul nou, care se rotește din nou după.
 
 ---
 
@@ -174,8 +192,7 @@ Declarat explicit, nu presupus.
   din `GET /api/agents`, iar evenimentul `agent_monitoring_changed` lipsește din
   `GET /api/events`. O listă a mașinilor oarbe ar fi o hartă de țintire pentru
   atacator, nu un inventar. Ambele se citesc prin `GET /api/agents/monitoring`,
-  care cere secretul de înrolare. E aceeași reutilizare declarată ca la
-  `POST /api/runs/{eticheta}`, până la secretul de analist.
+  care cere secretul de operator, ca `POST /api/runs/{eticheta}`.
 - **Cheia nu e criptată la repaus** pe endpoint și nu e legată de mașină (fără
   DPAPI, fără TPM). E protejată doar prin permisiuni de fișier. Un administrator
   local o poate citi — dar el poate oricum citi memoria procesului agent, unde
@@ -187,6 +204,11 @@ Declarat explicit, nu presupus.
   unul care circulă la fiecare eveniment. De aceea ștergerea lui după prima
   folosire reușită nu e igienă, ci reducerea ferestrei de expunere de
   „permanent" la „durata instalării".
+  Pe server însă secretul rămâne valid până la rotire. O cheie cerută cu el
+  pentru un `agent_id` existent o înlocuiește pe cea a agentului legitim, care
+  primește 401 de atunci încolo (reemiterea din §3). Riscul se mărginește prin
+  rotirea secretului de înrolare după fiecare val de instalări. Rotirea nu
+  atinge accesul la rulări, fiindcă rutele de operator au secretul lor.
 - **Nu există anti-replay.** Fără semnătură pe payload, o cerere capturată poate
   fi retrimisă. `agent_instance_id` face replay-ul inofensiv pentru detecția de
   repornire, dar nu imposibil.
@@ -195,16 +217,33 @@ Declarat explicit, nu presupus.
 
 ## 7. Operare
 
-Secretul de înrolare al serverului, în ordinea de precedență:
+Cele două secrete ale serverului se încarcă la fel, fiecare în ordinea de
+precedență:
 
-1. variabila de mediu `EDR_ENROLLMENT_SECRET`;
-2. fișierul `enrollment_secret.txt` din rădăcina serverului;
-3. dacă nu există niciunul, serverul generează unul și îl scrie în fișier,
-   logând **calea**, niciodată valoarea.
+| | Secretul de înrolare | Secretul de operator |
+|---|---|---|
+| 1. variabila de mediu | `EDR_ENROLLMENT_SECRET` | `EDR_OPERATOR_SECRET` |
+| 2. fișierul din rădăcina serverului | `enrollment_secret.txt` | `operator_secret.txt` |
+| 3. altfel | generat și scris în fișier | generat și scris în fișier |
 
-Nu există mod „fără secret": un server care ar accepta înrolări neautentificate
+Un secret generat se loghează doar prin **cale**, niciodată prin valoare. Se
+generează la prima folosire: secretul de înrolare la prima înregistrare,
+secretul de operator la prima cerere pe o rută de operator. Acea primă cerere
+primește 401, iar operatorul citește valoarea din fișier. Ca să nu existe cererea
+pierdută, secretul de operator se poate proviziona dinainte, prin variabila de
+mediu sau prin fișier.
+
+Nu există mod „fără secret": un server care ar accepta cereri neautentificate
 când configurarea lipsește ar transforma o omisiune de operator într-o gaură
 tăcută.
+
+Secretul de operator stă în clar, ca secretul de înrolare, nu hash-uit ca
+cheile de agent. Serverul trebuie să-l compare, iar cine poate citi fișierul are
+deja serverul. Fișierul e restrâns la proprietar și exclus din git.
+
+Rotirea unui secret: se schimbă variabila de mediu sau fișierul, apoi se
+repornește serverul, care ține valoarea în memorie. Rotirea unuia nu îl atinge
+pe celălalt.
 
 Rotația și revocarea sunt operații explicite, făcute direct pe server:
 
@@ -221,5 +260,5 @@ proces separat, revocarea are deci efect abia după repornirea serverului
 (edr-server#10).
 
 Fișiere care nu au ce căuta în git sau în backup-uri partajate:
-`enrollment_secret.txt`, `agent_keys.json` (server), `agent_key`,
-`enrollment_secret` (agent).
+`enrollment_secret.txt`, `operator_secret.txt`, `agent_keys.json` (server),
+`agent_key`, `enrollment_secret` (agent).

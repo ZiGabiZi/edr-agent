@@ -1480,7 +1480,8 @@ tabelul rulării și altfel ar bloca ingestia chiar în timpul unei măsurători
 
 - Dacă serverul va rula vreodată cu mai mulți workeri, `wire_accounting` trebuie
   mutat în bază, iar blocajul de proces al depozitului nu mai e suficient.
-- Deschiderea unei rulări se autorizează azi cu secretul de înrolare, singura
-  credențială de nivel de operator existentă. E o reutilizare declarată, nu o
-  scăpare, dar un secret de operator propriu e pasul care o închide, odată cu
-  rutele de citire.
+- Deschiderea unei rulări se autorizează cu secretul de operator, separat de cel
+  de înrolare (`AUTH.md` §1, edr-server#12): partea măsurată nu poate renumi
+  măsurătoarea nici cât timp încă deține secretul de înrolare. Rutele de citire,
+  inclusiv catalogul rulărilor, rămân deschise până la un secret de analist
+  (edr-server#9).
