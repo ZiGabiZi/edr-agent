@@ -1,0 +1,14 @@
+# Sfârșiturile de linie. În istoric, fișierele text sunt mereu cu LF; pe disc,
+# Git le scoate cum cere sistemul: CRLF pe Windows, LF pe Linux. Regula e a
+# repo-ului, nu a fiecărui calculator, deci e aceeași pe Windows, în WSL, pe VM
+# și în CI, oricum ar fi setat core.autocrlf acolo.
+* text=auto
+
+# Binarele, marcate explicit, ca să nu depindă de ce ghicește Git.
+*.exe binary
+*.dll binary
+*.msi binary
+*.lnk binary
+*.zip binary
+*.jar binary
+*.db binary
