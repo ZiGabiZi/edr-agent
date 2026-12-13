@@ -25,7 +25,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 import agent
-from services.transport import FatalTransportError, TransportError
+import services.transport as transport
+from services.transport import (
+    FatalTransportError,
+    MalformedResponseError,
+    TransportError,
+)
+from services.wire_ledger import WireLedger
 
 
 SERVER_URL = "http://127.0.0.1:8000"
@@ -218,6 +224,113 @@ class RegisterAgentWithRetryTests(unittest.TestCase):
             [],
             "O eroare permanentă nu trebuie să aștepte niciun backoff.",
         )
+
+
+class _JsonReply:
+    """Un răspuns 200 al cărui corp JSON e exact valoarea dată."""
+
+    status_code = 200
+
+    def __init__(self, body: object) -> None:
+        self._body = body
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> object:
+        return self._body
+
+
+class _ScriptedServer:
+    """
+    Ține locul modulului requests din transport.
+
+    Fiecare rută dă pe rând răspunsurile scrise pentru ea, iar ultimul se
+    repetă. Cererile trec astfel prin transportul real: get_request și
+    post_request, handle_response și parse_json_response, exact drumul pe
+    care un corp de formă greșită devine MalformedResponseError.
+    """
+
+    def __init__(self, health: list, register: list) -> None:
+        self._replies = {"/health": list(health), "/api/agents/register": list(register)}
+        self.calls: List[str] = []
+
+    def _reply(self, url: str) -> _JsonReply:
+        for path, replies in self._replies.items():
+            if url.endswith(path):
+                self.calls.append(path)
+                body = replies.pop(0) if len(replies) > 1 else replies[0]
+                return _JsonReply(body)
+        raise AssertionError(f"Cerere neașteptată: {url}")
+
+    def get(self, url, timeout=None, headers=None) -> _JsonReply:
+        return self._reply(url)
+
+    def post(self, url, data=None, timeout=None, headers=None) -> _JsonReply:
+        return self._reply(url)
+
+
+class MalformedRegistrationReplyTests(unittest.TestCase):
+    """
+    Issue-ul 22 pe calea de înregistrare.
+
+    Un răspuns 2xx cu JSON care nu e obiect (listă, șir, null) ajungea la
+    .keys() și oprea tot agentul. Azi transportul îl transformă în
+    MalformedResponseError, iar bucla de înregistrare îl prinde în ramura de
+    TransportError și reîncearcă. Comportamentul vine doar din ierarhia
+    claselor: dacă eroarea ar deveni fatală, sau ar primi o ramură proprie care
+    abandonează, bucla ar întoarce False, iar run_agent ar opri monitorul,
+    dispatcher-ul și spool-ul la prima înregistrare cu un astfel de răspuns.
+    """
+
+    def _register(self, server: _ScriptedServer, stop_event: FakeStopEvent) -> bool:
+        with patch.object(transport, "requests", server), patch.object(
+            transport, "get_wire_ledger", return_value=WireLedger()
+        ), patch.object(agent, "logger"):
+            return agent.register_agent_with_retry(
+                config=_make_config(),
+                server_url=SERVER_URL,
+                system_info={},
+                stop_event=stop_event,
+            )
+
+    def test_a_malformed_registration_reply_is_retried_until_a_good_one(self) -> None:
+        stop_event = FakeStopEvent(trip_after_waits=10)
+        server = _ScriptedServer(
+            health=[{"status": "ok"}],
+            register=[[], "ok", {"status": "registered"}],
+        )
+
+        registered = self._register(server, stop_event)
+
+        self.assertTrue(registered)
+        self.assertEqual(server.calls.count("/api/agents/register"), 3)
+        # Câte un backoff pentru fiecare răspuns stricat, apoi nimic.
+        self.assertEqual(len(stop_event.waits), 2)
+        self.assertFalse(stop_event.is_set())
+
+    def test_a_malformed_health_reply_is_retried_too(self) -> None:
+        # /health trece prin același parse_json_response, iar bucla îl cere
+        # înaintea înregistrării; un răspuns stricat acolo nu are voie să
+        # oprească nimic.
+        stop_event = FakeStopEvent(trip_after_waits=10)
+        server = _ScriptedServer(
+            health=[None, [], {"status": "ok"}],
+            register=[{"status": "registered"}],
+        )
+
+        registered = self._register(server, stop_event)
+
+        self.assertTrue(registered)
+        self.assertEqual(server.calls.count("/health"), 3)
+        self.assertEqual(server.calls.count("/api/agents/register"), 1)
+        self.assertEqual(len(stop_event.waits), 2)
+
+    def test_the_malformed_reply_stays_a_temporary_error(self) -> None:
+        # Garda din ierarhie, numită explicit: bucla abandonează doar la
+        # FatalTransportError.
+        self.assertTrue(issubclass(MalformedResponseError, TransportError))
+        self.assertFalse(issubclass(MalformedResponseError, FatalTransportError))
 
 
 class FakeSpool:
