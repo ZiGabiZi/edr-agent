@@ -348,11 +348,15 @@ rândul de bandă `close_verdict`, verificat înaintea dispoziției:
 
 - un verdict din dovadă **T3** închide pe orice agent;
 - un verdict obținut doar din **T1 sau T2** închide doar pe agentul care a dat
-  dovada; ceilalți își trimit propriul T1. Când un al doilea agent trimite
-  aceeași dovadă, verdictul se extinde la tot parcul.
+  dovada; ceilalți își trimit propria dovadă pentru treapta care a decis: la
+  T1 vectorul, la T2 vectorul și amprentele regiunilor (mai jos). Când un al
+  doilea agent trimite aceeași dovadă, verdictul se extinde la tot parcul.
 
 Motivul e §9: un agent compromis poate minți la T1 sau T2, iar fără regula
-aceasta un singur endpoint ar putea închide o amprentă pe toate celelalte.
+aceasta un singur endpoint ar putea închide o amprentă pe toate celelalte. În
+ambele direcții: un fals `nedetectat`, sub relaxare (§4.2), sau un fals
+`malițios`, care ar declanșa răspunsul pe toate mașinile pentru un fișier
+legitim.
 
 **Confirmarea**, hotărâtă pe 11 decembrie 2026:
 
@@ -362,7 +366,9 @@ aceasta un singur endpoint ar putea închide o amprentă pe toate celelalte.
   agentul care a dat dovada.
 - **Se compară numai dovezi comparabile:** aceeași clasă de extensie (§3.7) și
   aceeași versiune a extractorului `pdp`, pe care agentul o trimite lângă vector
-  (§6.3). O diferență între versiuni nu spune nimic despre agent; serverul
+  (§6.3). La un verdict T2, și aceeași listă de regiuni, cerută după nume, și
+  același plafon pe cerere (§2.3); altfel doi agenți cinstiți pot da amprente
+  diferite. O diferență între versiuni nu spune nimic despre agent; serverul
   întreabă alt agent.
 - **Dacă două dovezi comparabile diferă,** unul dintre agenți minte sau e
   stricat, iar serverul nu poate spune care. Verdictul nu se mai folosește, iar
@@ -373,6 +379,40 @@ aceasta un singur endpoint ar putea închide o amprentă pe toate celelalte.
 - **Contradicțiile se numără separat.** Între agenți cinstiți, cu același
   extractor, numărul e zero prin construcție; orice valoare peste zero se explică
   înainte ca rularea să fie publicată.
+
+**Confirmarea se face cu dovada treptei care a decis**, hotărât pe 13 decembrie
+2026:
+
+- **Un verdict T1** se confirmă cu un vector T1 identic.
+- **Un verdict T2** se confirmă cu un vector T1 identic **și** cu amprentele
+  regiunilor: pentru fiecare regiune, numele, offsetul, lungimea și SHA-256-ul
+  octeților ei. Indicatorii structurali sunt evaluați deja la T1, iar T2 adaugă
+  doar indicatorii a căror dovadă e o regiune numită (§3.1), azi regulile YARA
+  timpurii. Vectorul singur nu atinge deci dovada care a decis. T2 poate închide
+  doar `malițios`, la orice `α`, fiindcă regulile YARA contează ca un singur
+  grup: la T2 grupul se aprinde dacă potrivește o regulă timpurie, altfel
+  rămâne neevaluat până la T3. Regula grupului e deja în motor; în §3.3 intră
+  odată cu celelalte amendamente ale motorului. Un agent compromis ar trimite
+  un vector cinstit și regiuni false, iar un vector identic de la un agent
+  cinstit ar extinde fals `malițios`-ul la tot parcul.
+- **Cererea de confirmare poartă doar numele regiunilor** (§6.1): nici
+  offseturile, nici amprentele primului agent, pe care un al doilea agent
+  compromis le-ar putea doar repeta. Serverul le compară cu amprentele
+  regiunilor primite de la primul agent, calculate și păstrate la primire
+  (§5.6): regiunile pot fi șterse la termenul de retenție (§9), amprentele nu.
+- **Amprentele sunt la fel de exacte ca regiunile întregi** și nu poartă niciun
+  octet de conținut, deci confirmarea rămâne ieftină: amprentele celor șase
+  regiuni ale unui PE au sub 1 KiB, iar confirmarea întreagă, cu vectorul, în
+  jur de 1 KiB, nu până la 64 KiB. Unui server cinstit nu-i divulgă nimic nou,
+  fiindcă are deja regiunile; ce poate afla un server compromis e la §6.5.
+- **Amprentele compară doi agenți, nu dovedesc regiunile.** Ca la T1, doi agenți
+  compromiși care se înțeleg trec de comparație. Verificarea regiunilor însele
+  rămâne arborele Merkle din §10.
+
+Până la 13 decembrie 2026, regula îi cerea celui de-al doilea agent doar T1,
+oricare ar fi fost treapta verdictului; canalul nu avea încă niciun cod. Regula
+fusese gândită împotriva unui fals `nedetectat`, pe care T2 nu-l poate produce
+(mai sus); direcția opusă nu fusese luată în calcul.
 
 ### 5.3 Pe cine întreabă serverul
 
@@ -396,7 +436,9 @@ Patru tabele lângă evenimente: starea pe hash, cererile de divulgare, dovezile
 primite (vectorii, regiunile, fișierul T3, criptat) și verdictele, imuabile, cu
 cheia de la §3.6. O singură cerere în zbor pe conținut (§3.7) e impusă de bază, nu
 doar de cod: doi agenți care îl raportează în aceeași secundă produc o singură
-cerere; celelalte vederi primesc `inherit` (§5.8).
+cerere; celelalte vederi primesc `inherit` (§5.8). Pentru regiuni se păstrează
+și amprentele lor, calculate la primire, cât timp există verdictul: confirmarea
+unui verdict T2 (§5.2) se face pe ele, nu pe regiunile însele.
 
 ### 5.7 Un ruleset nou
 
@@ -417,7 +459,7 @@ face de fapt depinde de starea amprentei:
 |---|---|
 | analiză în lucru (`cerut_Tk`, `notat_Tk`) | `inherit`: vederea așteaptă cererea aceea |
 | verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict` (§5.2) |
-| verdict din T1 sau T2, de la un singur alt agent, fără confirmare în lucru | i se cere T1 și acestui agent, ca a doua dovadă |
+| verdict din T1 sau T2, de la un singur alt agent, fără confirmare în lucru | i se cere și acestui agent, ca a doua dovadă, dovada treptei care a decis: vectorul T1, iar la un verdict T2 și amprentele regiunilor (§5.2) |
 | verdict din T1 sau T2, de la un singur alt agent, cu confirmarea în lucru | `inherit`: vederea așteaptă confirmarea |
 | `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă |
 | `nedecis_sub_politica`, din refuzul agenților | se escaladează doar dacă agentul acesta n-a fost încă întrebat |
@@ -449,8 +491,9 @@ Politica `t0-min-1` nu se schimbă. Decizia ei rămâne stocată cum a fost luat
 prima sosire (`METRICS.md` §3.7), iar ce a făcut mașina de stări se stochează
 separat. Pragurile fixate pe tabelul benzii rămân deci valabile.
 
-**De hotărât înaintea lui v15:** dacă un T1 identic ajunge ca să confirme un
-verdict obținut din T2, a cărui dovadă sunt regiunile.
+**Hotărât pe 13 decembrie 2026, înaintea lui v15:** un T1 identic nu ajunge ca
+să confirme un verdict obținut din T2; confirmarea poartă și amprentele
+regiunilor (§5.2).
 
 ---
 
@@ -471,7 +514,11 @@ mult 16 cereri pe răspuns.
 | `tier` | `T1`, `T2` sau `T3` |
 | `sha256` | conținutul cerut |
 | `client_event_id` | evenimentul prin care agentul a raportat amprenta |
-| `regions` | doar la T2: numele regiunilor (§2.3) |
+| `regions` | la T2 și la confirmarea unui verdict T2: numele regiunilor (§2.3) |
+| `confirmation` | `true` doar la o cerere de confirmare (§5.2) |
+
+Confirmarea unui verdict T2 e o cerere `T1` cu `confirmation` și cu `regions`:
+agentul trimite vectorul și amprentele regiunilor numite, nu regiunile.
 
 `directive` rămâne pentru `reregister` și `update_ruleset`. Un agent care nu
 cunoaște `disclosure_requests` îl ignoră.
@@ -488,7 +535,7 @@ niciodată în cerere.**
 
 | Treaptă | Forma | Conținutul |
 |---|---|---|
-| T1 | JSON | vectorul, în base64, și versiunea extractorului `pdp` (§5.2) |
+| T1 | JSON | vectorul, în base64, și versiunea extractorului `pdp` (§5.2); la o confirmare cu `regions`, și amprentele lor: numele, offsetul, lungimea și SHA-256 pentru fiecare regiune |
 | T2 | binar, cu metadatele în anteturi | regiunile, fiecare cu numele, offsetul și lungimea |
 | T3 | binar, pe bucăți de 4 MiB, reluabil de la ultimul offset confirmat | fișierul; serverul recalculează SHA-256 la final și refuză orice nepotrivire |
 
@@ -520,6 +567,23 @@ Configurația agentului are treapta maximă pe care o acceptă și un plafon de
 octeți pe cerere. Ce trece de ele primește `refused_policy`, fără conținut.
 Serverul nu poate trece peste plafonul acesta.
 
+O confirmare cu amprentele regiunilor (§5.2) e o dovadă fără conținut și e
+permisă și sub plafonul T1: amprentele nu poartă niciun octet din fișier.
+Plafonul de octeți se aplică doar conținutului, deci nu și amprentelor.
+Hotărât pe 13 decembrie 2026, ca verdictele T2 să se poată extinde și într-un
+parc cu plafon T1.
+
+- **Costul declarat.** Agentul nu poate verifica dacă verdictul T2 există. Un
+  server compromis poate deci cere amprentele regiunilor oricărui fișier
+  raportat și poate testa ipoteze despre părți din el, puțin peste ce arată
+  vectorul T1.
+- **Ce îl micșorează.** Agentul refuză (`refused_policy`) o confirmare cu
+  regiuni pentru un fișier de cel mult 64 KiB: într-un fișier mic, regiunile pot
+  acoperi o parte mare din el. Refuzul nu costă nimic, fiindcă un astfel de
+  fișier sare peste T2 (§2.3) și un server cinstit nu cere niciodată
+  confirmarea. Cererea însăși arată deci un server compromis sau stricat, iar
+  agentul o loghează ca avertisment.
+
 ### 6.6 Grăbirea
 
 Răspunsul la un eveniment poartă `next_action: "request_pending"` când serverul
@@ -538,7 +602,8 @@ Fără ele, cererea de conținut ar fi o primitivă de exfiltrare.
 ### 6.8 Contabilitatea
 
 - Două canale noi în registrul de fir: dovezi fără conținut (T1) și conținut
-  (T2, T3).
+  (T2, T3). Amprentele regiunilor de la o confirmare merg pe canalul fără
+  conținut.
 - Octeții de conținut intră în numărătorul divulgării, pe treaptă
   (`METRICS.md` §3.4).
 - Direcția descendentă, cererile din heartbeat, se numără separat, iar
@@ -549,7 +614,7 @@ Fără ele, cererea de conținut ar fi o primitivă de exfiltrare.
 - **v13:** `disclosure_requests`, `POST /api/disclosures` pentru T1,
   `request_pending`;
 - **v14:** T3;
-- **v15:** T2.
+- **v15:** T2 și confirmarea cu amprentele regiunilor.
 
 Drumul T0 → T1 → T3 există astfel înaintea lui T2. Agentul se comite primul.
 

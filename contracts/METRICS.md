@@ -294,9 +294,11 @@ despre protocol.
 **Precizare din 11 decembrie 2026**, înaintea oricărei rulări cu T1. „Escaladat
 din nou" înseamnă o cerere pentru un conținut **deja decis**: închis cu verdict
 sau `nedecis_sub_politica` din plafonul serverului. Se permite o singură
-excepție: **o confirmare T1 primită pe conținut, în tot parcul**, de la alt agent
+excepție: **o confirmare primită pe conținut, în tot parcul**, de la alt agent
 decât primul, când verdictul vine doar din T1 sau T2 (`PROTOCOL.md` §5.2, §5.8).
-Orice altă cerere pentru un conținut deja decis infirmă afirmația.
+Confirmarea poartă dovada treptei care a decis: un vector T1 identic, iar la un
+verdict T2 și amprentele regiunilor (precizat pe 13 decembrie 2026). Orice altă
+cerere pentru un conținut deja decis infirmă afirmația.
 
 - **Unde se judecă.** La punctul declarat din `PROTOCOL.md` §4.3, `α = 1` cu
   banda `t0-min-1`, pe brațul rece, ca la criteriile 1 și 5; brațul semiînzestrat
@@ -312,10 +314,13 @@ Orice altă cerere pentru un conținut deja decis infirmă afirmația.
   pot apărea cel mult; 542 ar cădea pe al doilea endpoint. La `α = 1` sunt mult
   mai puține: cu ponderile de azi, `nedetectat` cere T3, care nu se confirmă,
   deci rămân doar verdictele `malițios` date la T1 sau T2.
-- **Cât costă.** Un vector T1, cel mult 128 de octeți, plus plicul lui, și niciun
-  octet de conținut. Confirmările se numără și se publică separat, iar octeții
-  lor intră în marginalul endpoint-ului care le trimite, deci prima condiție le
-  vede.
+- **Cât costă.** Un vector T1, cel mult 128 de octeți, plus plicul lui; la un
+  verdict T2, și amprentele regiunilor (nume, offset, lungime și SHA-256 pentru
+  fiecare), care au sub 1 KiB pentru cele șase regiuni ale unui PE, deci în jur
+  de 1 KiB cu tot cu vector. Niciun octet de conținut, de aceea e permisă și sub
+  plafonul T1 al agentului (`PROTOCOL.md` §6.5). Confirmările se numără și se
+  publică separat, iar octeții lor intră în marginalul endpoint-ului care le
+  trimite, deci prima condiție le vede.
 - **Ce nu e o încălcare.**
   - Un conținut a cărui cerere a eșuat nu e decis; cerut următorului agent, își
     continuă prima analiză, nu începe a doua. La fel, o confirmare eșuată sau
