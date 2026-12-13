@@ -13,6 +13,7 @@ repo-ului: ele SUNT subiectul testului.
 """
 
 import json
+import sys
 import unittest
 from pathlib import Path
 
@@ -48,6 +49,11 @@ class ShippedTemplateTests(unittest.TestCase):
             "identitatea e derivată din amprenta mașinii și înghețată local.",
         )
 
+    @unittest.skipUnless(
+        sys.platform == "win32",
+        "agentul e doar pentru Windows, iar șablonul poartă o cale Windows "
+        "(C:\\EDR_Test), care pe alt sistem nu e absolută",
+    )
     def test_the_template_survives_the_real_validator(self) -> None:
         """
         Nu doar „e JSON valid": trece exact prin drumul pe care îl parcurge
