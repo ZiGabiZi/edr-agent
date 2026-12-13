@@ -1052,13 +1052,37 @@ mai departe — ele sunt per încarnare, nu per conexiune. Prima cerere de după
 repornire aduce un total mare lângă un cont cu zero măsurat.
 
 Aceea **nu e o discrepanță**: nu se poate reconcilia ce n-ai apucat să măsori. E
-o linie de bază. Primul raport nenul al unei încarnări necunoscute se adoptă ca
-punct zero, iar comparațiile ulterioare se fac pe **creșterea** de la adopție
+o linie de bază. Primul raport nenul al unei încarnări necunoscute declanșează
+adopția, iar comparațiile ulterioare se fac pe **creșterea** de la linia de bază
 încoace — pe ambele părți deodată.
 
 Condiția „nenul" desparte cele două cazuri: un agent care tocmai a pornit
 raportează zerouri, iar acolo comparația cu zero măsurat e corectă, fiindcă e
 chiar începutul încarnării.
+
+**Linia de bază e cea mai veche plecare, nu prima sosire.** Două cereri pot
+pleca într-o ordine și ajunge în alta (§7.3). Dacă prima cerere sosită n-a fost
+prima plecată, raportul ei numără deja o cerere încă în zbor, pe care serverul
+urmează s-o măsoare. Luat ca linie de bază, acel raport ar declara pierdut un
+mesaj care ajunge, iar încarnarea ar rămâne `above_upper_bound` cu mărimea lui
+până la următoarea repornire a serverului — sub prag, deci fără nicio linie în
+jurnal.
+
+Cazul nu e ipotetic. La pornirea agentului, evenimentul de pornire poate pleca
+înaintea înregistrării și ajunge după ea: înregistrarea declară deja octeții
+evenimentului, deci arată ca o încarnare prinsă din mers, deși serverul o vede
+de la capăt.
+
+Agentul numără în ordinea plecării, deci raportul cel mai mic primit e al
+cererii plecate prima dintre cele care au ajuns, iar tot ce a plecat înaintea ei
+chiar n-a ajuns la acest server. Linia de bază e deci minimul rapoartelor
+primite: un raport mai mic decât ea o coboară, iar unul cu zerouri anulează
+adopția, fiindcă arată că serverul a văzut încarnarea de la început.
+
+Linia de bază doar coboară. Urcarea ar șterge istoria la fiecare cerere și nicio
+discrepanță n-ar mai rămâne vizibilă. Coborârea doar readuce în comparație
+octeți raportați de agent, deci nu poate acoperi trafic măsurat pe care agentul
+nu-l numără.
 
 Adopția e oglinda tratamentului pentru repornirea **agentului**: acolo,
 încarnarea nouă face contoarele să pornească de la zero pe ambele părți
