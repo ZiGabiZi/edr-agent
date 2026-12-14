@@ -55,7 +55,9 @@ class _CommitFailsOnce:
         return getattr(self.inner, name)
 
 
-class FailedWriteLeavesNoTraceTests(unittest.TestCase):
+class _SpoolTestCase(unittest.TestCase):
+    """Coada reală, cu plafonul 1, și uneltele care îi provoacă erori."""
+
     def setUp(self) -> None:
         self._directory = tempfile.TemporaryDirectory()
         self.db_path = Path(self._directory.name) / "event_spool.db"
@@ -95,6 +97,8 @@ class FailedWriteLeavesNoTraceTests(unittest.TestCase):
         [(row_id, _payload)] = self.spool.peek_batch(10)
         return row_id
 
+
+class FailedWriteLeavesNoTraceTests(_SpoolTestCase):
     def test_failed_eviction_does_not_keep_the_new_event(self) -> None:
         self.spool.enqueue({"n": 1})
         self._block_deletes()
@@ -152,6 +156,60 @@ class FailedWriteLeavesNoTraceTests(unittest.TestCase):
 
         self.assertIn("disk I/O error", str(raised.exception))
         self.assertTrue(any("rollback failed" in line for line in logs.output))
+
+
+class DropMessagesFollowTheCommitTests(_SpoolTestCase):
+    """
+    Jurnalul anunță o eliminare doar după ce ea e confirmată pe disc.
+
+    Un mesaj scris înaintea commit-ului rămânea în jurnal și când commit-ul
+    eșua, deși rollback-ul anulase ștergerea: jurnalul spunea că s-au pierdut
+    evenimente care erau încă în coadă și aveau să ajungă la server.
+    """
+
+    def _insert_corrupted_row(self) -> None:
+        self.spool._connection.execute(
+            "INSERT INTO event_spool (payload) VALUES ('{nu e json')"
+        )
+        self.spool._connection.commit()
+
+    def test_a_confirmed_eviction_is_announced(self) -> None:
+        self.spool.enqueue({"n": 1})
+
+        with self.assertLogs(self.logger, level="WARNING") as logs:
+            self.spool.enqueue({"n": 2})
+
+        self.assertTrue(any("dropped 1 oldest" in line for line in logs.output))
+        self.assertEqual(self._committed_rows(), [('{"n": 2}', 0)])
+
+    def test_a_failed_commit_does_not_announce_an_eviction(self) -> None:
+        self.spool.enqueue({"n": 1})
+        self._fail_next_commit()
+
+        with self.assertNoLogs(self.logger, level="WARNING"):
+            with self.assertRaises(EventSpoolError):
+                self.spool.enqueue({"n": 2})
+
+        self.assertEqual(self._committed_rows(), [('{"n": 1}', 0)])
+
+    def test_a_corrupted_row_is_announced_only_once_deleted(self) -> None:
+        self._insert_corrupted_row()
+
+        with self.assertLogs(self.logger, level="ERROR") as logs:
+            self.assertEqual(self.spool.peek_batch(10), [])
+
+        self.assertTrue(any("Dropped corrupted" in line for line in logs.output))
+        self.assertEqual(self._committed_rows(), [])
+
+    def test_a_corrupted_row_that_could_not_be_deleted_is_not_announced(self) -> None:
+        self._insert_corrupted_row()
+        self._fail_next_commit()
+
+        with self.assertNoLogs(self.logger, level="ERROR"):
+            with self.assertRaises(EventSpoolError):
+                self.spool.peek_batch(10)
+
+        self.assertEqual(self._committed_rows(), [("{nu e json", 0)])
 
 
 if __name__ == "__main__":

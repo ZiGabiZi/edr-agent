@@ -125,11 +125,21 @@ class EventSpool:
                     "INSERT INTO event_spool (payload) VALUES (?)",
                     (serialized_payload,),
                 )
-                self._evict_oldest_if_full_locked()
+                dropped = self._evict_oldest_if_full_locked()
                 self._connection.commit()
             except sqlite3.Error as error:
                 self._rollback_quietly_locked()
                 raise EventSpoolError(f"Could not enqueue event: {error}") from error
+
+            # Abia după commit: dacă tranzacția eșuează, rollback-ul anulează
+            # și ștergerea, iar un mesaj scris înainte ar anunța pierderea unor
+            # evenimente care sunt încă în coadă.
+            if dropped:
+                self.logger.warning(
+                    "Event spool reached capacity (max=%d): dropped %d oldest event(s).",
+                    self.max_events,
+                    dropped,
+                )
 
     def _rollback_quietly_locked(self) -> None:
         """
@@ -151,9 +161,12 @@ class EventSpool:
         except sqlite3.Error as rollback_error:
             self.logger.error("Event spool rollback failed: %s", rollback_error)
 
-    def _evict_oldest_if_full_locked(self) -> None:
+    def _evict_oldest_if_full_locked(self) -> int:
         """
         Elimină cele mai vechi evenimente dacă s-a depășit plafonul cozii.
+
+        Întoarce câte a șters în tranzacția curentă. Nu loghează: ștergerea
+        devine reală abia la commit, pe care îl face apelantul.
 
         Politica FIFO: în context EDR, evenimentele recente sunt mai valoroase
         pentru răspunsul activ decât cele foarte vechi, care probabil au fost
@@ -170,11 +183,8 @@ class EventSpool:
                 "(SELECT id FROM event_spool ORDER BY id LIMIT ?)",
                 (overflow,),
             )
-            self.logger.warning(
-                "Event spool reached capacity (max=%d): dropped %d oldest event(s).",
-                self.max_events,
-                overflow,
-            )
+            return overflow
+        return 0
 
     def peek_batch(self, limit: int) -> List[Tuple[int, Dict[str, Any]]]:
         """
@@ -204,11 +214,13 @@ class EventSpool:
                 corrupted_row_ids.append(row_id)
 
         for row_id in corrupted_row_ids:
+            # Mesajul vine după ștergere: dacă mark_sent eșuează, rândul rămâne
+            # în coadă și jurnalul nu trebuie să spună că a dispărut.
+            self.mark_sent(row_id)
             self.logger.error(
-                "Dropping corrupted spooled event (id=%d): payload is not valid JSON.",
+                "Dropped corrupted spooled event (id=%d): payload is not valid JSON.",
                 row_id,
             )
-            self.mark_sent(row_id)
 
         return batch
 

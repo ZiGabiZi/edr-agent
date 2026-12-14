@@ -42,6 +42,7 @@ from services.auth_alarm import (
     AuthFailureAlarm,
 )
 from services.event_dispatcher import EventDispatcher
+from services.event_spool import EventSpoolError
 from services.transport import (
     AgentNotRegisteredError,
     AuthenticationError,
@@ -345,6 +346,27 @@ class DispatcherQueueTests(unittest.TestCase):
             dispatcher._dispatch_batch()
 
         self.assertEqual(spool.marked_sent, [1])
+
+    def test_a_rejected_payload_that_could_not_be_deleted_is_not_announced(self) -> None:
+        """
+        Dacă ștergerea eșuează, evenimentul rămâne în coadă: jurnalul nu are
+        voie să spună „dropped”. Eroarea cozii ajunge la run(), care o loghează.
+        """
+
+        class SpoolThatCannotDelete(FakeSpool):
+            def mark_sent(self, row_id: int) -> None:
+                raise EventSpoolError(f"Could not delete spooled event {row_id}")
+
+        spool = SpoolThatCannotDelete([{"event_type": "file_created"}])
+        dispatcher = _make_dispatcher(spool, FakeStopEvent(trip_after_waits=1))
+
+        def refuse(*args, **kwargs):
+            raise FatalTransportError("HTTP 422")
+
+        with patch("services.event_dispatcher.send_event", refuse):
+            with self.assertNoLogs(dispatcher.logger, level="ERROR"):
+                with self.assertRaises(EventSpoolError):
+                    dispatcher._dispatch_batch()
 
     def test_a_2xx_with_a_non_object_body_counts_as_delivered(self) -> None:
         """

@@ -298,13 +298,15 @@ class EventDispatcher(threading.Thread):
 
             except FatalTransportError as error:
                 # Respins definitiv (ex: 422 payload invalid). Eliminăm DOAR
-                # acest eveniment, ca să nu blocheze restul cozii.
+                # acest eveniment, ca să nu blocheze restul cozii. Mesajul vine
+                # după ștergere: dacă mark_sent eșuează, evenimentul rămâne în
+                # coadă, iar respingerea se loghează din nou la încercarea următoare.
+                self.spool.mark_sent(row_id)
                 self.logger.error(
                     "Spooled event id=%d permanently rejected by server and dropped: %s",
                     row_id,
                     error,
                 )
-                self.spool.mark_sent(row_id)
 
             except TransportError as error:
                 self.logger.warning(
