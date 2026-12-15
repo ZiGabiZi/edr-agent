@@ -60,41 +60,64 @@ consecința e la §5.2 și §9.
   Extensia e deja pe server de la T0, din cale; nepotrivirea lor e un steag în
   vector. Excepție: scripturile și `html` sunt text, fără semnătură în primii
   octeți, deci se recunosc după extensie (§3.7).
-- **Dimensiune fixă pe familie, cel mult 128 B, țintă ~100 B.** Dacă un vector
-  depășește plafonul, se taie câmpuri; plafonul nu se mută.
+- **Dimensiune fixă pe familie, cel mult 128 B.** Dacă un vector depășește
+  plafonul, se taie câmpuri; plafonul nu se mută.
 - **Fără șiruri și fără căi.** Doar valori agregate sau cuantificate, cu domeniu
-  mărginit. Categoriile de importuri și clasele de tokeni se trimit ca numere,
-  nu ca nume.
+  mărginit. Importurile și clasele de tokeni se trimit ca numere, nu ca nume.
+- **Măsura, nu răspunsul.** Vectorul duce valoarea (entropia maximă, lungimea
+  celei mai lungi linii), iar pragul cu care se compară stă în motor. Un prag
+  nou nu cere un vector nou.
+- **Un vector în afara domeniului se respinge,** nu se corectează: la T1 el e o
+  afirmație a agentului (§9).
 - **Un fișier `too_large` nu primește T1.**
 
-| Partea | Câmpuri | Octeți |
-|---|---|---|
-| antet | versiunea schemei, formatul, steaguri (nepotrivire de extensie, fișier trunchiat) | 3 |
-| generală, orice fișier | entropie cuantificată, proporția de octeți nuli și tipăribili, histogramă pe 16 clase | 19 |
-| PE | secțiuni și entropiile lor (minim, maxim, medie), steaguri de anomalie, imphash, numărul de importuri, categorii de importuri ca bitmap (injectare, rețea, criptare, anti-depanare, persistență), dimensiunea overlay-ului, semnătura (§2.2) | ~30 |
-| scripturi (`ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `wsf`, `py`) | apariții pe ~12 clase de tokeni (codare, descărcare, execuție dinamică, ofuscare …), plafonate; lungimea celei mai lungi linii; proporția de caractere non-ASCII | ~15 |
-| `lnk` | tipul țintei, steaguri pentru argumente și interpretor, lungimea argumentelor | ~5 |
-| `html` | numărul de scripturi, iframe-uri, blocuri codate, formulare, trimiteri externe | ~5 |
-| `msi` (OLE) | numărul de fluxuri, acțiunile personalizate pe tipuri (bitmap), PE-uri încorporate, semnătura | ~5 |
-| arhive (`zip`, `jar`, `msix`) | numărul de intrări, raportul de compresie, steaguri (manifest, clase Java, arhivă în arhivă, executabil înăuntru, criptare) | ~3 |
+Câmpurile și dimensiunile de mai jos sunt schema 1 din `pdp/schema.py`, singurul
+loc care știe cum arată octeții (amendat pe 15 decembrie 2026, după
+implementare).
+
+| Partea | Câmpuri | Octeți | Vectorul întreg |
+|---|---|---|---|
+| antet | versiunea schemei, familia, steaguri (nepotrivire de extensie, fișier trunchiat, structură necitibilă) | 3 | |
+| generală, orice fișier | entropia, proporția de octeți nuli și cea de octeți tipăribili, histograma pe 16 clase | 20 | 23 |
+| PE | numărul de secțiuni; entropia lor minimă, maximă și medie; steaguri de secțiune (scriibilă și executabilă, punct de intrare anormal, nume de ambalator); regulile de antet încălcate; importuri ca bitmap (cele trei ale injectării, anti-depanare, încărcare dinamică) și numărul lor; dimensiunea overlay-ului; semnătura (§2.2) | 17 | 40 |
+| scripturi (`ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `wsf`, `py`) | limbajul; apariții pe 5 clase de tokeni (descărcare, execuție dinamică, codare, coduri de caractere, evaziune), plafonate; densitatea caracterelor de evadare; lungimea celei mai lungi linii; proporția de caractere non-ASCII | 11 | 34 |
+| `lnk` | tipul țintei (interpretor, alt executabil, alt fișier, negăsită); lungimea argumentelor; cea mai lungă secvență de caractere albe din ele | 5 | 28 |
+| `html` | numărul de scripturi, iframe-uri, formulare și trimiteri externe; steaguri de contrabandă; lungimea celui mai lung bloc base64 | 7 | 30 |
+| `msi` (OLE) | numărul de fluxuri; acțiunile personalizate, ca număr și ca bitmap de tipuri; PE-uri încorporate; semnătura (§2.2) | 6 | 29 |
+| arhive (`zip`, `jar`, `msix`) | numărul de intrări; raportul de compresie; steaguri (criptare, arhivă în arhivă, manifest Java, clase Java, nume de executabil, manifest de pachet Windows) | 5 | 28 |
 
 Un vector poartă antetul, partea generală și **un singur** bloc de familie. Cel
-mai mare, cu blocul PE, are în jur de 52 de octeți. Lista finală a câmpurilor și
-dimensiunea măsurată se fixează la implementare; regulile de mai sus nu.
+mai mare are 40 de octeți. Entropia se calculează exact, pe 256 de clase, numai
+cu întregi, și se trimite în miimi de bit, trunchiată: același fișier dă aceiași
+octeți pe Windows și pe Linux. Când structura nu se poate citi, blocul familiei e
+numai zerouri și o spune steagul din antet.
 
 Ce nu are bloc propriu primește doar partea generală (§10).
 
 ### 2.2 Semnătura Authenticode
 
 Serverul nu poate verifica o semnătură din regiuni: hash-ul ei acoperă tot
-fișierul. Agentul o verifică local, cu API-ul Windows, și pune rezultatul în
-vector, în câțiva biți.
+fișierul. Agentul o verifică local și pune rezultatul în vector, ca un cod:
+nesemnat, validă, hash nepotrivit, lanț respins, necitibilă sau altă eroare.
+Motorul folosește doar `validă`.
 
-- **Doar semnăturile încorporate în fișier.** Semnătura prin catalog depinde de
-  mașină, nu de conținut, iar oracolul e doar conținut (§3.6).
-- **Politică fixă, fără verificarea revocării online.** Același fișier trebuie
-  să dea același rezultat pe agent și acolo unde rulează oracolul.
-- **E o afirmație a agentului,** nu o dovadă verificată (§9).
+- **Aceeași bibliotecă și aceeași listă de certificate peste tot:** pe agent, pe
+  server și pe gazda oracolului, `signify` 0.9.3 cu `mscerts` 2026.8.28 (amendat
+  pe 15 decembrie 2026; textul inițial cerea API-ul Windows). API-ul Windows
+  depinde de magazinul de certificate al mașinii și nu există pe Linux. Dacă
+  agentul ar spune „nesemnat" și oracolul „semnat", agentul ar avea un scor mai
+  mare decât oracolul și ar putea închide `malițios` ce oracolul lasă
+  `nedetectat`, chiar și la `α = 1`.
+- **Doar semnăturile încorporate în fișier;** e de ajuns ca una să fie validă.
+  Semnătura prin catalog depinde de mașină, nu de conținut, iar oracolul e doar
+  conținut (§3.6).
+- **Politică fixă, fără nicio cerere de rețea,** deci fără verificarea revocării
+  online. Certificatul se judecă la ora contrasemnăturii de timp; dacă lipsește,
+  la 31 august 2026, 00:00 UTC, ziua corpusului. Același conținut dă același
+  rezultat oricând.
+- **La T1 și T2 e o afirmație a agentului,** nu o dovadă verificată (§9). **La T3
+  serverul o recalculează** din fișierul primit, ca pe tot vectorul, și nu
+  folosește valoarea trimisă de agent.
 
 ### 2.3 Regiunile T2
 
@@ -625,8 +648,8 @@ Drumul T0 → T1 → T3 există astfel înaintea lui T2. Agentul se comite primu
 La cerere. La prima citire agentul calculează doar amprenta. Vectorul T1 și
 verificarea semnăturii se fac abia când serverul le cere, într-o a doua citire
 care recalculează amprenta; dacă nu se potrivește, răspunsul e `content_changed`
-și nu pleacă nimic. Metoda pentru entropie (256 de clase, 16 clase sau eșantion)
-se alege măsurând pe un endpoint, cu citirea de pe disc inclusă.
+și nu pleacă nimic. Metoda pentru entropie e fixată la §2.1; pe endpoint se
+măsoară doar cât costă, cu citirea de pe disc inclusă.
 
 ---
 
