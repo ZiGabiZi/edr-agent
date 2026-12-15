@@ -158,14 +158,58 @@ Motorul e o listă versionată de indicatori. Fiecare are:
 | `pondere` | un număr fix; pozitiv pentru semnale de pericol, negativ pentru cele de încredere (de exemplu semnătura validă) |
 | valoarea | 0 sau 1; o trăsătură continuă devine indicator printr-un prag fixat dinainte |
 
-Fiecare indicator își declară **cea mai îngustă** dovadă care îi ajunge. O regulă
-YARA fără regiune declarată în `meta:` contează ca dovadă T3.
+Fiecare indicator își declară **cea mai îngustă** dovadă care îi ajunge. Regulile
+YARA nu și-o declară: regulile publice n-au un câmp pentru asta. Dovada lor se
+deduce din condiție, de un program, nu se scrie de mână.
+
+**Regula timpurie** (hotărât pe 15 decembrie 2026) e o regulă YARA care poate
+rula la T2, pe reconstrucția rară: regiunile primite la locul lor, zerouri în
+rest, la lungimea fișierului. I se cere un singur lucru: **dacă se potrivește pe
+reconstrucție, se potrivește și pe fișierul întreg.** Invers nu i se cere, fiindcă
+la T2 tăcerea nu decide nimic (§3.3). Restul regulilor sunt T3. Garanția are două
+jumătăți.
+
+*Înainte de scanare, pe textul regulii.* Găsirea mai multor șiruri nu are voie să
+stingă regula, deci condiția poate folosi doar:
+
+- prezența unui șir, „cel puțin N dintre ele" și un număr minim de apariții, cu
+  `and` și `or`; șirurile pot fi oriunde sau într-un loc dat;
+- mărimea fișierului, cunoscută de la T0;
+- octeți citiți la o poziție dată și câmpuri de format, dacă se știe din ce
+  regiune se citesc.
+
+Rămân la T3 negațiile, numărul exact sau maxim de apariții, poziția ori lungimea
+unei apariții, calculele peste intervale de octeți (entropie, hash), șirurile
+marcate `private`, pe care YARA nu le raportează, și regulile care depind de
+altă regulă. Ce nu se recunoaște sigur rămâne tot la T3: o regulă timpurie
+trimisă greșit la T3 costă octeți, una T3 trimisă greșit la timpurii ar putea da
+`malițios` unde oracolul nu dă.
+
+*După scanare, pe fiecare potrivire.* Fiecare apariție raportată a regulii
+trebuie să stea întreagă în octeții primiți, cu încă doi octeți primiți pe
+fiecare parte, dacă fișierul nu se termină acolo; la fel, octeții citiți la o
+poziție dată. Altfel, potrivirea acelei reguli nu se folosește: zerourile din
+reconstrucție pot completa un șir care nu există sau pot face dintr-o bucată de
+cuvânt un cuvânt întreg.
 
 ### 3.2 Scorul și verdictul
 
 Scorul e suma ponderilor indicatorilor aprinși. Cu tot fișierul, verdictul e
 `malițios` dacă scorul atinge pragul `θ`, altfel `nedetectat`. Un fișier pe care
 motorul nu-l poate analiza primește `analysis_failed`.
+
+**O scanare YARA nereușită înseamnă „nu știu", niciodată „nu s-a potrivit"**
+(hotărât pe 15 decembrie 2026). Nereușită e o scanare oprită de o eroare, una
+care a depășit limita de timp sau una în care YARA a încetat să numere un șir
+prea frecvent; în ultimul caz nici potrivirile celorlalte reguli nu se folosesc.
+Grupul `yara` rămâne atunci neevaluat:
+
+- la T2, fișierul urcă, la fel ca fără potrivire;
+- la T3, verdictul e `malițios` dacă marginea de jos atinge singură `θ`, altfel
+  `analysis_failed`, cu motivul.
+
+Limita de timp depinde de viteza mașinii, deci se alege largă și se
+pre-înregistrează; o expirare nu produce niciodată `nedetectat`.
 
 ### 3.3 Intervalul
 
@@ -175,9 +219,25 @@ pot fi încă 0 sau 1:
 - **marginea de jos** = scorul evaluat + suma ponderilor **negative** neevaluate;
 - **marginea de sus** = scorul evaluat + suma ponderilor **pozitive** neevaluate.
 
+**Indicatorii care măsoară același lucru formează un grup,** iar grupul intră în
+scor o singură dată, cu ponderea lui, oricâți membri s-ar aprinde. Altfel un
+program doar împachetat ar aduna cinci semne ale aceleiași împachetări. Grupurile
+sunt `pe_ambalat`, `script_ascuns` și `yara`, în care membrii sunt regulile din
+ruleset. Starea grupului vine din starea membrilor:
+
+- un membru aprins aprinde grupul, chiar dacă alții sunt neevaluați;
+- toți evaluați și stinși îl sting;
+- altfel grupul e neevaluat, iar ponderea lui intră în margini ca a unui
+  indicator neevaluat.
+
+Grupul `yara` se aprinde deci la T2 printr-o regulă timpurie (§3.1), dar se poate
+stinge doar la T3, după ce au rulat toate regulile. Fiecare membru aprins apare
+separat în explicația verdictului.
+
 Cu dovada întreagă, marginile coincid și dau exact scorul oracolului: un fișier
 închis numai când tot intervalul e de aceeași parte a pragului primește, prin
-construcție, verdictul oracolului.
+construcție, verdictul oracolului. Garanția privește fișierele pentru care
+oracolul are un verdict; `analysis_failed` nu e unul (§3.2).
 
 ### 3.4 Ponderile și pragul
 
@@ -191,7 +251,9 @@ detecție față de etichete rămâne context (`METRICS.md` §5).
 Pentru fiecare indicator, un test: valoarea lui pe reconstrucția rară, cu
 regiunile pe care le declară, e egală cu valoarea pe fișierul întreg. Un
 indicator care citește în afara regiunii declarate ar strica garanția de la
-§3.3 fără să se vadă.
+§3.3 fără să se vadă. Pentru regulile YARA timpurii, testul verifică doar
+direcția de la §3.1: nicio potrivire folosită la T2 nu lipsește pe fișierul
+întreg.
 
 ### 3.6 Oracolul
 
@@ -205,7 +267,17 @@ indicator care citește în afara regiunii declarate ar strica garanția de la
   Banda de la T0 rămâne o scurtătură a protocolului, cu acordul ei măsurat față
   de oracol.
 - **Rulesetul** e public, cu licență clară, înghețat la o versiune. Nicio regulă
-  nu se scrie pe corpusul de evaluare.
+  nu se scrie pe corpusul de evaluare. E pachetul `core` din YARA Forge, release-ul
+  `20260830`, ultimul dinaintea corpusului, din care rămân doar regulile care:
+  - au o licență declarată în `meta:`;
+  - citesc numai conținutul: fără variabile externe, ca numele fișierului, și
+    fără module care depind de mașină sau de oră.
+- **Amprenta rulesetului** e SHA-256 peste exact octeții dați compilatorului:
+  liniile `import`, apoi regulile rămase, în ordinea din arhivă, separate de câte
+  o linie goală, în UTF-8, cu capete de linie LF și una la final. Regulile nu se
+  redistribuie; oricine le reface din arhiva publică și compară amprenta.
+  Versiunea YARA nu intră în ea: e fixată în `requirements.txt`, ca a celorlalte
+  biblioteci, și se pre-înregistrează.
 - **Cheia verdictului** e `(sha256, clasa_extensiei, versiune_motor,
   amprenta_rulesetului, treaptă_de_dovadă)`; clasa extensiei e la §3.7.
 - **Se pre-înregistrează** înaintea oricărei rulări de protocol, în
@@ -414,10 +486,9 @@ legitim.
   timpurii. Vectorul singur nu atinge deci dovada care a decis. T2 poate închide
   doar `malițios`, la orice `α`, fiindcă regulile YARA contează ca un singur
   grup: la T2 grupul se aprinde dacă potrivește o regulă timpurie, altfel
-  rămâne neevaluat până la T3. Regula grupului e deja în motor; în §3.3 intră
-  odată cu celelalte amendamente ale motorului. Un agent compromis ar trimite
-  un vector cinstit și regiuni false, iar un vector identic de la un agent
-  cinstit ar extinde fals `malițios`-ul la tot parcul.
+  rămâne neevaluat până la T3 (§3.3). Un agent compromis ar trimite un vector
+  cinstit și regiuni false, iar un vector identic de la un agent cinstit ar
+  extinde fals `malițios`-ul la tot parcul.
 - **Cererea de confirmare poartă doar numele regiunilor** (§6.1): nici
   offseturile, nici amprentele primului agent, pe care un al doilea agent
   compromis le-ar putea doar repeta. Serverul le compară cu amprentele
