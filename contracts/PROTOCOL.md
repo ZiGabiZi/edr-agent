@@ -288,9 +288,17 @@ direcția de la §3.1: nicio potrivire folosită la T2 nu lipsește pe fișierul
   biblioteci, și se pre-înregistrează.
 - **Cheia verdictului** e `(sha256, clasa_extensiei, versiune_motor,
   amprenta_rulesetului, treaptă_de_dovadă)`; clasa extensiei e la §3.7.
-- **Se pre-înregistrează** înaintea oricărei rulări de protocol, în
-  `edr-server/measurements/`: versiunea motorului, amprenta rulesetului și
-  verdictul pe fiecare hash din manifest.
+- **Pre-înregistrarea și verdictele sunt doi pași,** în fișiere separate din
+  `edr-server/measurements/`, amândoi comiși și împinși înaintea oricărei rulări
+  de protocol (amendat pe 15 decembrie 2026; textul inițial punea verdictele în
+  pre-înregistrare):
+  1. **înaintea rulării oracolului,** pre-înregistrarea: versiunea motorului cu
+     amprenta codului, ponderile și pragul (§3.4), versiunea YARA, amprenta
+     rulesetului și amprenta tabelului cu extensia fiecărui hash (§3.7);
+  2. **după rulare,** ca rezultat: verdictul pe fiecare hash din manifest.
+
+  Ordinea arată că motorul, rulesetul și extensiile erau fixate înainte ca
+  vreun verdict să fie cunoscut.
 
 ### 3.7 Extensia face parte din intrare
 

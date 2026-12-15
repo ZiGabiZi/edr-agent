@@ -451,12 +451,12 @@ cunoscută:
 **Treapta T1, legată de capăt la capăt.** Regulile sunt în `PROTOCOL.md`, iar
 vectorul îl calculează deja `pdp/`. Rămân, în ordine:
 
-1. motorul de pe server, care dă din vector un scor: 23 de indicatori
-   structurali, regulile YARA Forge `core`, un prag fix;
-2. oracolul: același motor rulat pe fișierul întreg, pentru fiecare conținut din
-   corpus, cu predicțiile pre-înregistrate;
-3. testul offline că T1 poate decide destule fișiere cât să merite;
-4. agentul care calculează vectorul la cerere și canalul prin care serverul îl
+1. oracolul: motorul de pe server rulat pe fișierul întreg, pentru fiecare
+   conținut din corpus. Motorul și scriptul care îl rulează sunt scrise și
+   testate în [edr-server](https://github.com/ZiGabiZi/edr-server); rămân
+   pre-înregistrarea, comisă înainte, și rularea;
+2. testul offline că T1 poate decide destule fișiere cât să merite;
+3. agentul care calculează vectorul la cerere și canalul prin care serverul îl
    cere, într-o versiune nouă a contractului de fir.
 
 Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere

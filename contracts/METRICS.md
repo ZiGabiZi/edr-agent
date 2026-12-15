@@ -704,8 +704,7 @@ verifică asta (`PROTOCOL.md` §3.6). Varianta de dinainte, modul `always_upload
 rulat pe endpoint, ar fi cerut motorul complet pe agent, exact ce exclude
 plafonul lui T1. Oracolul e doar analiza conținutului: reputația nu intră în el.
 Motorul există în cod din decembrie 2026, în `edr-server/app/analysis/`; până la
-pre-înregistrarea verdictelor, oracolul rămâne o cerință de montaj, nu un
-rezultat.
+publicarea verdictelor, oracolul rămâne o cerință de montaj, nu un rezultat.
 
 Precizarea nu e detaliu de implementare, e precondiție de montaj. Un oracol
 calculat pe server ar cere ca fiecare fișier din corpus să ajungă acolo:
@@ -718,8 +717,9 @@ mișcă niciun octet; oracolul e o rulare adevărată și i-ar mișca pe toți.
 Definiții care sună la fel, cost care diferă cu 130 GB.
 
 Consecința pentru corpus: oracolul se calculează o singură dată, pe cele 1494 de
-conținuturi, nu pe cele 5784 de plasări, și se pre-înregistrează înaintea
-oricărei rulări de protocol, cu versiunea motorului și amprenta rulesetului.
+conținuturi, nu pe cele 5784 de plasări. Rulează după ce motorul, rulesetul și
+tabelul extensiilor sunt pre-înregistrate, iar verdictele se publică înaintea
+oricărei rulări de protocol (`PROTOCOL.md` §3.6).
 
 Oracolul **nu** e eticheta reală. Poate greși. Tocmai de aceea afirmația din
 §L2.4 e independentă de calitatea rulesetului: orice divergență e, prin
