@@ -740,12 +740,27 @@ Pentru fiecare fișier din corpus, exact una dintre:
 | `ratare` | oracolul spune malițios, protocolul spune nedetectat |
 | `alarmă` | oracolul spune nedetectat, protocolul spune malițios |
 | `abținere` | politica a oprit divulgarea înainte de verdict, prin plafonul serverului sau prin refuzul agenților (`nedecis_sub_politica`, `PROTOCOL.md` §5.1) |
-| `eșec tehnic` | protocolul n-a putut obține dovada: fișierul a dispărut sau s-a schimbat, ori niciun agent n-a mai răspuns (`nedecis_tehnic`) |
+| `eșec tehnic` | protocolul n-a putut da un verdict: fișierul a dispărut sau s-a schimbat, niciun agent n-a mai răspuns, ori scanarea de la T3 n-a reușit (`nedecis_tehnic`) |
+| `fără referință` | oracolul spune `analysis_failed`, orice ar spune protocolul |
 
 **Eșecul tehnic are și el coloană proprie** (30 noiembrie 2026). Nu e o
 abținere: protocolul n-a ales să se oprească, a fost oprit de lume. Adunat la
 abțineri, ar împinge criteriul 5 cu o cauză care nu ține de bandă; ignorat, ar
-ascunde fișiere fără niciun verdict. Se raportează separat, cu cauzele.
+ascunde fișiere fără niciun verdict. Se raportează separat, cu cauzele. La o
+scanare nereușită se arată și verdictul oracolului, ca un fișier malițios pierdut
+așa să se vadă.
+
+**Fără referință nu e acord** (15 decembrie 2026, înaintea rulării oracolului).
+Când oracolul n-are verdict, nu există cu ce compara. Chiar dacă și protocolul
+spune `analysis_failed`, acordul ar număra un fișier pe care nu l-a judecat
+nimeni. Fișierul nu intră la acord, la ratări sau la alarme. Se raportează câte
+sunt, cauza, eticheta și ce a spus protocolul.
+
+Scoaterea lor din calcul ar putea ascunde o problemă. De aceea rezultatul se dă
+și în cazul defavorabil, ca și cum toate ar fi ratări. Criteriul se judecă pe
+rezultatul principal; dacă rândul defavorabil ar schimba concluzia, se spune
+lângă ea. Criteriile 1 și 5 se numără din starea conținutului, pe toate cele 1494
+de conținuturi, oricare ar fi categoria.
 
 **Divergența nu se raportează niciodată ca scalar.** „3% divergență" ascunde
 dacă e vorba de malware ratat sau de timp de analist irosit, iar cele două nu se
@@ -773,11 +788,39 @@ afara regiunii utilizabile.
 **Marginea superioară se raportează întotdeauna.** Zero ratări pe un corpus
 finit nu înseamnă zero ratări în general: la zero eșecuri în `N` încercări, rata
 reală se poate susține doar sub aproximativ `3/N`. Formularea corectă e „nicio
-ratare observată pe `N` mostre malițioase, ceea ce mărginește rata sub `X`%".
+ratare observată pe `N` conținuturi pe care oracolul le dă `malițios`, ceea ce
+mărginește rata sub `X`%".
 
-Consecință directă asupra corpusului, la `CORPUS.md` §2.1: pentru „sub 1%" sunt necesare cel
-puțin **300 de mostre malițioase**. Sub 100, nu se poate susține nimic util
-despre ratări, oricât de curat ar ieși rezultatul.
+**`N` vine de la oracol, nu din etichete** (precizat pe 15 decembrie 2026,
+înaintea rulării oracolului). O ratare e definită față de oracol (§4.2), deci `N`
+e numărul conținuturilor pe care el le dă `malițios` la `θ = 10`, oricare le-ar
+fi eticheta. Se arată și împărțit pe etichete. Dacă oracolul prinde 200 de
+conținuturi, limita e 1,5%, oricâte mostre malițioase ar fi în corpus.
+
+Consecință directă asupra corpusului, la `CORPUS.md` §2.1: pentru „sub 1%" e
+nevoie de `N` ≥ **300**, deci de cel puțin atâtea mostre malițioase. Cerința a
+hotărât mărimea corpusului; nu garantează cifra. Sub `N` = 100, nu se poate
+susține nimic util despre ratări, oricât de curat ar ieși rezultatul.
+
+**La punctul declarat, proba e fișierele din RDS.** La `α = 1`, deasupra lui T0
+nicio închidere nu contrazice oracolul, prin construcție (`PROTOCOL.md` §4.3).
+Ratările pot veni doar din `close_known`. În corpus, acolo se închid 575 de
+conținuturi, toate benigne după proveniență; niciuna dintre cele 330 de mostre
+malițioase nu e în RDS (`masuratoare-2.5-parc-esalonat-r2`). De aici:
+
+- zero ratări pe mostrele malițioase arată că implementarea respectă regulile,
+  nu că banda e bine calibrată;
+- lângă `3/N` se raportează întotdeauna **câte din cele 575 dă oracolul
+  `malițios`.** Fiecare e o ratare, chiar dacă fișierul e legitim și greșește
+  oracolul. Zero din 575 mărginește rata sub 0,52%;
+- la `α < 1` pot greși și închiderile motorului, deci acolo `3/N` descrie și
+  banda.
+
+Mostrele declarate neviabile în pre-înregistrare intră în `N` doar dacă oracolul
+le dă `malițios`; un rând separat arată rezultatul fără ele.
+
+Limitele sunt valabile pentru fișiere ca acestea: corpusul nu e un eșantion
+aleator din tot malware-ul.
 
 ---
 

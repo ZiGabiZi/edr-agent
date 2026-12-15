@@ -43,7 +43,7 @@ nimic.
 | banda de la T0 | se închide aici sau urcă? | `close_verdict` (§5.2), `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat fără `close_verdict` (`METRICS.md` §3.7) |
 | starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
 | verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; motorul nu e legat încă de fluxul serverului |
-| categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic` | definit (`METRICS.md` §4.2) |
+| categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic`, `fără referință` | definit (`METRICS.md` §4.2) |
 
 ---
 
@@ -375,7 +375,7 @@ noiembrie 2026).
 - **La T0**, `close_known` închide fișiere din RDS pe care motorul le-ar putea
   marca. Ratările de la punctul declarat pot veni doar de acolo, deci criteriul 4
   rămâne un test real: o amprentă cunoscută nu e un verdict de benignitate
-  (`CORPUS.md` §5.4).
+  (`CORPUS.md` §5.4). Cifra care îl decide e la `METRICS.md` §4.3.
 - **`t0-min-1-strict`** se raportează alături, ca singurul punct cu divergență
   zero prin construcție, la toate treptele.
 
@@ -423,7 +423,7 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | `notat_Tk` | dovada treptei `k` a sosit și intervalul e recalculat |
 | `inchis` | verdict, cu treapta la care s-a obținut |
 | `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`, `refused_unknown`, `refused_policy`) |
-| `nedecis_tehnic` | niciun agent nu mai poate da dovada și niciunul n-a refuzat-o din politică |
+| `nedecis_tehnic` | niciun agent nu mai poate da dovada și niciunul n-a refuzat-o din politică; sau dovada e întreagă, la T3, dar scanarea a eșuat (`analysis_failed`, §3.2) |
 | `nedecis_sub_politica` | intervalul traversează încă pragul și treapta următoare e oprită de politică: de plafonul serverului sau de cel al agenților care o puteau da |
 
 | Din | În | Când |
@@ -436,7 +436,8 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | `esuat` | `cerut_Tk` | mai există un agent care a raportat amprenta |
 | `esuat` | `nedecis_tehnic` | nu mai există niciunul și niciunul n-a răspuns `refused_policy` |
 | `esuat` | `nedecis_sub_politica` | nu mai există niciunul și cel puțin unul a răspuns `refused_policy` |
-| `nedecis_tehnic` | `cerut_Tk` | un agent nou raportează amprenta (§5.8) |
+| `notat_T3` | `nedecis_tehnic` | scanarea YARA n-a reușit, iar structura singură nu atinge `θ` (§3.2) |
+| `nedecis_tehnic`, din lipsa dovezii | `cerut_Tk` | un agent nou raportează amprenta (§5.8) |
 | `nedecis_sub_politica`, din refuzul agenților | `cerut_Tk` | un agent care n-a fost întrebat raportează amprenta (§5.8) |
 | `inchis` din T1 sau T2 | `cerut_T3` | a doua dovadă o contrazice pe prima (§5.2) |
 | `inchis` doar de reputație | `cerut_Tk` | o vedere nouă pe care banda o trimite la analiză (§5.8) |
@@ -446,6 +447,11 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 
 **Abținerea** din criteriul 5 e doar `nedecis_sub_politica`. Eșecurile tehnice
 au categoria lor (`METRICS.md` §4.2) și nu se adună la abțineri.
+
+**O scanare nereușită la T3 nu cere nimic altui agent** (15 decembrie 2026).
+Serverul are deja tot conținutul, verificat prin amprentă; o a doua cerere ar
+aduce aceiași octeți la aceeași scanare. Până la această precizare, cazul nu avea
+nicio tranziție.
 
 **Cererea de confirmare nu schimbă starea.** Cât a doua dovadă (§5.2) e în lucru,
 conținutul rămâne `inchis`. Cererea se ține separat, în tabelul cererilor, și e
@@ -573,7 +579,8 @@ face de fapt depinde de starea amprentei:
 | verdict din T1 sau T2, de la un singur alt agent, cu confirmarea în lucru | `inherit`: vederea așteaptă confirmarea |
 | `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă |
 | `nedecis_sub_politica`, din refuzul agenților | se escaladează doar dacă agentul acesta n-a fost încă întrebat |
-| `esuat` sau `nedecis_tehnic` | se escaladează: agentul acesta poate da dovada |
+| `esuat` sau `nedecis_tehnic`, din lipsa dovezii | se escaladează: agentul acesta poate da dovada |
+| `nedecis_tehnic`, din scanarea nereușită la T3 | rămâne nedecis, fără cerere nouă (§5.1) |
 | nicio stare, `hold` sau închis doar de reputație | se escaladează |
 
 - **`inherit` e o așteptare, nu o concluzie.** Fiecare trimite la o cerere

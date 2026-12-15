@@ -86,7 +86,9 @@ escaladate cât să se traseze o curbă, nu câteva puncte.
 
 `METRICS.md` §4.3 cere cel puțin **300 de mostre malițioase** pentru a putea
 susține o rată sub 1% la zero ratări observate (regula 3/N). Mostrele
-malițioase trăiesc în stratul de stres.
+malițioase trăiesc în stratul de stres. *Precizat pe 15 decembrie 2026:* `N` e
+câte conținuturi dă oracolul `malițios`, deci 300 de mostre sunt necesare, nu și
+suficiente.
 
 Cu stresul la 20%, corpusul total nu poate coborî sub **~1500 de fișiere**.
 Cifra nu e o preferință: e consecința aritmetică a unei cerințe statistice
