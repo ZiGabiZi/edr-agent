@@ -8,7 +8,7 @@ că același fișier dă exact același vector oriunde rulează pdp/. Agentul î
 calculează pe Windows, cu Python 3.14; serverul îl reface pe Linux, cu Python
 3.12. Un octet diferit înseamnă că verdictul din T1 nu mai e cel pe care
 serverul îl recalculează la T3. De aceea testul acesta se rulează în ambele
-repo-uri și o dată pe VM (4.4).
+repo-uri și o dată pe VM-ul serverului.
 
 expected_vectors.json se scrie cu build_fixtures.py --expected, iar valorile
 lui sunt verificate câmp cu câmp în test_pdp_extractors.py. O diferență aici

@@ -1,5 +1,5 @@
 """
-Blocul PE: fiecare câmp, cu definiția lui de la 4.6 A.
+Blocul PE: fiecare câmp, cu definiția lui din pdp/pe.py.
 
 Testele cheamă direct pdp.pe.extract, care întoarce blocul, steagurile de antet
 și histograma întregului fișier. Variantele mici (un câmp de antet schimbat, un
@@ -80,7 +80,8 @@ class PeTests(unittest.TestCase):
 
         self.assertEqual(block["section_flags"], 0)
         self.assertEqual(block["header_violations"], 0)
-        # IsDebuggerPresent e importat, dar nu e pe lista anti-depanare (4.3).
+        # IsDebuggerPresent e importat, dar nu e pe lista anti-depanare: biblioteca
+        # C a Microsoft îl importă și în programe obișnuite (pdp/pe.py).
         self.assertEqual(block["import_flags"], 0)
         self.assertEqual(block["import_count"], 4)
         self.assertEqual(block["overlay_size"], 0)

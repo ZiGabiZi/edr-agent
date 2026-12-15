@@ -185,10 +185,13 @@ stingă regula, deci condiția poate folosi doar:
 
 Rămân la T3 negațiile, numărul exact sau maxim de apariții, poziția ori lungimea
 unei apariții, calculele peste intervale de octeți (entropie, hash), șirurile
-marcate `private`, pe care YARA nu le raportează, și regulile care depind de
-altă regulă. Ce nu se recunoaște sigur rămâne tot la T3: o regulă timpurie
-trimisă greșit la T3 costă octeți, una T3 trimisă greșit la timpurii ar putea da
-`malițios` unde oracolul nu dă.
+marcate `private`, pe care YARA nu le raportează, expresiile regulate cu
+`fullword` și regulile care depind de altă regulă. La o expresie cu `fullword`,
+YARA alege întâi o lungime și abia apoi verifică dacă e cuvânt întreg, iar
+alegerea poate depinde de octeți aflați oricât de departe de potrivire. Ce nu se
+recunoaște sigur rămâne tot la T3: o regulă timpurie trimisă greșit la T3 costă
+octeți, una T3 trimisă greșit la timpurii ar putea da `malițios` unde oracolul
+nu dă.
 
 *După scanare, pe fiecare potrivire.* Fiecare apariție raportată a regulii
 trebuie să stea întreagă în octeții primiți, cu încă doi octeți primiți pe

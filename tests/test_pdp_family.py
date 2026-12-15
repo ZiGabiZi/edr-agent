@@ -1,5 +1,5 @@
 """
-Recunoașterea familiei și extensie_nepotrivita (4.6 A).
+Recunoașterea familiei și extensie_nepotrivita (PROTOCOL §2.1).
 
 Conținutul decide pentru PE, lnk, msi și arhive; extensia doar pentru scripturi
 și html. Testele fixează și ce NU aprinde nepotrivirea: o extensie lipsă sau

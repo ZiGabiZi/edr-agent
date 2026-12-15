@@ -1,10 +1,10 @@
 """
 Pachetul pdp/ ca întreg: ce importă și dacă e identic cu exemplarul serverului.
 
-- Importul lui pdp nu aduce yara (4.4): agentul nu are yara-python. Testul
-  rulează într-un proces nou, ca modulele încărcate de alte teste să nu-l
-  păcălească, și calculează câte un vector din fiecare familie, ca și importurile
-  întârziate să treacă prin verificare.
+- Importul lui pdp nu aduce yara: regulile rulează doar pe server, iar agentul
+  nu are yara-python. Testul rulează într-un proces nou, ca modulele încărcate de
+  alte teste să nu-l păcălească, și calculează câte un vector din fiecare familie,
+  ca și importurile întârziate să treacă prin verificare.
 - pdp/ folosește doar biblioteca standard, pefile, olefile și signify.
 - pdp/ e identic în edr-agent și în edr-server, după modelul ContractSyncTests:
   agentul calculează vectorul la T1, serverul îl reface la T3, iar gazda

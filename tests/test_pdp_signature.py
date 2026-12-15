@@ -1,5 +1,5 @@
 """
-Semnătura Authenticode din pdp/: politica fixă de la 4.5, fără rețea.
+Semnătura Authenticode din pdp/: politica fixă din PROTOCOL §2.2, fără rețea.
 
 Fixture-urile construite nu pot fi semnate valid (n-avem un certificat care să
 ajungă la lista mscerts), deci semnătura validă se verifică pe un fișier al
