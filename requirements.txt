@@ -8,7 +8,7 @@ charset-normalizer==3.4.9
 idna==3.18
 urllib3==2.7.0
 
-# pdp/, extractorul T1 comun cu edr-server (Etapa 4, pasii 4.4 si 4.5).
+# pdp/, extractorul T1 comun cu edr-server (contracts/PROTOCOL.md 2.1 si 2.2).
 # Aceleasi versiuni si pe server: vectorul si semnatura trebuie sa iasa identic.
 pefile==2024.8.26
 olefile==0.47

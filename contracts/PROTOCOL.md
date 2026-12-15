@@ -15,11 +15,16 @@ calificare trimite la o secțiune a **acestui** document; o secțiune din alt
 contract se scrie calificat, `METRICS.md §4.1`; o secțiune a lucrării poartă
 prefixul `L`.
 
-**Stadiul** (30 noiembrie 2026). Regulile au fost hotărâte pe hârtie, în Etapa
-3, înainte de orice cod. Livrate sunt doar T0 și banda minimă de la T0
-(`METRICS.md` §3.5–§3.7). Motorul, treptele T1–T3, mașina de stări și canalul
-de escaladare sunt definite aici și neimplementate. Contractul de fir rămâne
-v12 până la prima implementare (§6.9).
+**Stadiul** (15 decembrie 2026). Regulile au fost hotărâte pe hârtie, înainte
+de orice cod.
+
+- **Livrate pe fir:** T0 și banda minimă de la T0 (`METRICS.md` §3.5–§3.7).
+- **Scrise, dar nefolosite încă între agent și server:** extractorul vectorului
+  T1 (`pdp/`, identic în ambele repo-uri) și motorul
+  (`edr-server/app/analysis/`).
+- **Doar definite aici:** drumul treptelor T1–T3, mașina de stări și canalul de
+  escaladare. Contractul de fir rămâne v12 până la prima lor implementare
+  (§6.9).
 
 ---
 
@@ -37,7 +42,7 @@ nimic.
 | dispoziția de la T0 | ce spun sursele externe despre amprentă? | `known_malicious`, `known_software`, `both_axes`, `unknown`, `reputation_unavailable` | livrat (`METRICS.md` §3.5) |
 | banda de la T0 | se închide aici sau urcă? | `close_verdict` (§5.2), `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat fără `close_verdict` (`METRICS.md` §3.7) |
 | starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
-| verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit |
+| verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; motorul nu e legat încă de fluxul serverului |
 | categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic` | definit (`METRICS.md` §4.2) |
 
 ---

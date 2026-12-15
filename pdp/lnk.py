@@ -1,11 +1,11 @@
 """
-Blocul lnk: ținta, argumentele și umplutura lor (MS-SHLLINK, 4.6 A).
-====================================================================
+Blocul lnk: ținta, argumentele și umplutura lor (MS-SHLLINK).
+=============================================================
 
 Un cititor minimal al formatului Shell Link, doar pentru cele două întrebări ale
 indicatorilor:
 
-- lnk_interpretor: ținta e un interpretor din lista LOLBAS de la 4.6 A;
+- lnk_interpretor: ținta e un interpretor din INTERPRETERS, aleși din LOLBAS;
 - lnk_argumente_umplute: argumentele ascund o comandă după o umplutură de
   caractere albe (CVE-2025-9491). Vectorul duce cea mai lungă secvență albă;
   pragul de 50 stă în motor.
@@ -36,7 +36,7 @@ from pdp.structure import BlockResult
 
 LENGTH_CAP = 0xFFFF
 
-# lnk_interpretor: proiectul LOLBAS (4.6 A).
+# lnk_interpretor: proiectul LOLBAS (lolbas-project.github.io).
 INTERPRETERS = frozenset(
     f"{name}.exe"
     for name in (

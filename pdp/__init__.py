@@ -2,8 +2,9 @@
 pdp: extractorul treptei T1 a protocolului de divulgare progresivă.
 ===================================================================
 
-Pachet comun, identic în rădăcina lui edr-agent și a lui edr-server (Etapa 4,
-pasul 4.4). Un test din fiecare repo îl compară cu exemplarul celuilalt, ca la
+Pachet comun, identic în rădăcina lui edr-agent și a lui edr-server: un vector
+calculat diferit pe cele două mașini ar da verdicte diferite pentru același
+fișier. Un test din fiecare repo îl compară cu exemplarul celuilalt, ca la
 contracts/.
 
 Ce face: recunoaște familia fișierului și îl descrie într-un vector de cel mult
@@ -12,8 +13,9 @@ Pe agent, vectorul pleacă la cererea serverului; pe server și pe gazdă, acela
 cod reface vectorul din fișierul întreg, pentru oracol și pentru T3.
 
 Ce nu face: nu judecă. Nu are ponderi, praguri de verdict sau YARA; acelea stau
-în motor, în edr-server/app/analysis/. Importul lui pdp nu aduce yara: agentul
-nu are și nu trebuie să aibă yara-python.
+în motor, în edr-server/app/analysis/. Tot acolo, în indicators.py, e sursa
+fiecărui indicator numit în comentariile de aici. Importul lui pdp nu aduce
+yara: agentul nu are și nu trebuie să aibă yara-python.
 
 Dependențe: biblioteca standard, pefile, olefile și signify (cu lista de
 certificate mscerts), la versiunile fixate în requirements.txt.

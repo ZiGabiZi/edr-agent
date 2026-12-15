@@ -22,7 +22,7 @@ pentru valori aflate la mai puțin de atât de o miime întreagă; și atunci, l
 fel pe toate mașinile.
 
 Entropia e Shannon pe octeți, pe 256 de clase (cele 256 de valori ale unui
-octet), calculată exact. PROTOCOL §7 lasă metoda deschisă; a fost hotărâtă la B1.
+octet), calculată exact, cum cere PROTOCOL §2.1.
 """
 
 from collections import Counter
@@ -72,7 +72,7 @@ def byte_histogram(data: bytes) -> List[int]:
 
     Counter(bytes) e cea mai rapidă cale din biblioteca standard (măsurat:
     ~2,7 s pe 64 MiB, față de ~8,6 s cu 256 de bytes.count). Costul real pe
-    endpoint se măsoară la pasul 4.8.
+    endpoint nu e măsurat încă (PROTOCOL §7).
     """
     counts = Counter(data)
     return [counts.get(value, 0) for value in range(256)]

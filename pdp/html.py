@@ -1,6 +1,6 @@
 """
-Blocul html: etichetele, contrabanda și cel mai lung bloc base64 (4.6 A).
-=========================================================================
+Blocul html: etichetele, contrabanda și cel mai lung bloc base64.
+=================================================================
 
 Familia vine din extensie (html, htm). Textul se citește ca la scripturi.
 

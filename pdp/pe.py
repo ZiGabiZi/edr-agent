@@ -2,8 +2,9 @@
 Blocul PE: secțiunile, antetul, importurile, overlay-ul și semnătura.
 =====================================================================
 
-Fiecare câmp servește unul dintre indicatorii PE de la 4.2, cu definiția de la
-4.6 A, sau e context declarat (overlay-ul, entropiile minimă și medie).
+Fiecare câmp servește unul dintre indicatorii PE din motor
+(edr-server/app/analysis/indicators.py) sau e context declarat (overlay-ul,
+entropiile minimă și medie).
 
 Ce citește pefile și ce citim noi
 ---------------------------------
@@ -16,8 +17,8 @@ atinge pefile. Două consecințe:
 - o eroare în codul nostru rămâne o eroare, nu se ascunde în același except.
 
 Valorile se iau brute, din antet. pefile ajustează PointerToRawData cum face
-încărcătorul Windows, dar definițiile de la 4.6 A vorbesc despre câmpurile din
-specificație.
+încărcătorul Windows, dar regulile verificate aici sunt scrise în specificația
+PE pentru câmpurile așa cum stau în fișier.
 
 Importurile: doar tabela obișnuită (IMAGE_DIRECTORY_ENTRY_IMPORT), fără cele
 întârziate (delay-load), atât pentru număr, cât și pentru liste. Importurile
@@ -67,7 +68,7 @@ MIN_ENTROPY_SECTION_BYTES = 256
 # FileAlignment = SectionAlignment, deci un FileAlignment sub 512 e permis.
 PAGE_SIZE = 4096
 
-# pe_nume_ambalator: lista de nume de secțiuni a lui Hexacorn (4.6 A).
+# pe_nume_ambalator: nume din lista de secțiuni PE a lui Hexacorn (hexacorn.com).
 PACKER_SECTION_NAMES = frozenset(
     name.lower()
     for name in (
@@ -200,7 +201,7 @@ def _is_power_of_two(value: int) -> bool:
 
 
 def header_violations(headers: PeHeaders, file_size: int) -> int:
-    """pe_antet_anormal: câte un bit pe regulă din specificația PE (4.6 A)."""
+    """pe_antet_anormal: câte un bit pe regulă din specificația PE (Microsoft)."""
     file_alignment = headers.file_alignment
     section_alignment = headers.section_alignment
     violations = 0

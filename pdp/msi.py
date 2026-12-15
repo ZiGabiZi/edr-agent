@@ -16,8 +16,8 @@ documentat de implementarea Wine (dlls/msi: table.c, string.c):
 - un întreg pe 2 octeți se stochează plus 0x8000, unul pe 4 plus 0x80000000,
   iar 0 înseamnă NULL.
 
-msi_actiune_executabila întreabă doar tipurile acțiunilor din CustomAction
-(4.6 A); vectorul le duce ca bitmap (schema.MSI_CUSTOM_ACTION_BITS).
+msi_actiune_executabila întreabă doar tipurile acțiunilor din CustomAction;
+vectorul le duce ca bitmap (schema.MSI_CUSTOM_ACTION_BITS).
 """
 
 import struct

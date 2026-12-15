@@ -1,11 +1,11 @@
 """
-Recunoașterea familiei de format și extensie_nepotrivita (4.6 A).
-=================================================================
+Recunoașterea familiei de format și extensie_nepotrivita.
+=========================================================
 
 PROTOCOL §2.1 cere formatul recunoscut după conținut, nu după extensie. Pentru
 PE, lnk, msi și arhive există semnături sigure în primii octeți. Textul n-are
-una, deci scripturile și html se recunosc după extensie; consecința, declarată
-la 4.6 A: la ele extensie_nepotrivita nu se poate aprinde.
+una, deci scripturile și html se recunosc după extensie. Consecința: la ele
+extensie_nepotrivita nu se poate aprinde, oricare ar fi conținutul.
 
 Ordinea verificărilor contează doar la fișierele care ar putea avea două
 semnături: un PE cu o arhivă lipită la final (un SFX) începe cu MZ, deci e PE.
@@ -21,7 +21,7 @@ import olefile
 from pdp.schema import Family, ScriptLanguage
 
 
-# --- Listele de extensii de la 4.6 A ------------------------------------------
+# --- Listele de extensii ------------------------------------------------------
 
 PE_EXTENSIONS: FrozenSet[str] = frozenset(
     "exe dll sys ocx cpl scr drv efi mui ax com pyd node".split()

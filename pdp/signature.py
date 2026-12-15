@@ -1,6 +1,6 @@
 """
-Semnătura Authenticode, verificată la fel pe agent, pe server și pe gazdă (4.5).
-================================================================================
+Semnătura Authenticode, verificată la fel pe agent, pe server și pe gazdă.
+==========================================================================
 
 De ce nu API-ul Windows
 -----------------------
@@ -17,9 +17,9 @@ Politica, fixă
   depinde de mașină, nu de conținut;
 - e de ajuns ca una dintre ele să fie validă;
 - certificatul se judecă la ora contrasemnăturii de timp, dacă există; altfel,
-  la data de referință, 31 august 2026, 00:00 UTC, ziua corpusului (4.6 A,
-  judecată). signify folosește timestamp-ul dat doar când lipsește
-  contrasemnătura;
+  la data de referință, 31 august 2026, 00:00 UTC, ziua corpusului (PROTOCOL
+  §2.2; o alegere a noastră, nu o regulă din literatură). signify folosește
+  timestamp-ul dat doar când lipsește contrasemnătura;
 - fără nicio cerere de rețea: allow_fetching=False, revocarea în modul
   soft-fail, deci o listă de revocare lipsă nu respinge semnătura.
 
@@ -27,9 +27,8 @@ Așa, același conținut dă același răspuns oricând și oriunde.
 
 O semnătură încorporată care nu se poate citi (de exemplu tăiată) iese
 UNSIGNED, nu UNREADABLE: signify sare implicit peste semnăturile pe care nu le
-poate citi (ignore_parse_errors=True), ca la verificările de la 4.5. UNREADABLE
-rămâne pentru fișierele pe care signify nu le poate deschide deloc. Motorul
-folosește oricum doar VALID.
+poate citi (ignore_parse_errors=True). UNREADABLE rămâne pentru fișierele pe
+care signify nu le poate deschide deloc. Motorul folosește oricum doar VALID.
 """
 
 import datetime

@@ -19,8 +19,8 @@ extractorul cinstit nu le-ar putea produce.
 De ce măsuri, nu verdicte
 -------------------------
 Vectorul poartă măsura (entropia maximă, numărul de importuri, cea mai lungă
-linie), nu răspunsul la întrebarea indicatorului. Pragurile numerice de la 4.6 A
-stau în motor, pe server: pdp/ descrie fișierul, motorul îl judecă. Listele
+linie), nu răspunsul la întrebarea indicatorului. Pragurile numerice stau în
+motor, pe server: pdp/ descrie fișierul, motorul îl judecă. Listele
 (API-uri, ambalatori, tokeni) stau în pdp/, pentru că vectorul n-are voie să
 ducă șiruri (PROTOCOL §2.1) și deci nu le poate transporta.
 
@@ -73,7 +73,7 @@ class Family(IntEnum):
 # --- Antetul -------------------------------------------------------------
 
 # Familia recunoscută din conținut (PE, msi, lnk, arhivă) și extensia din cale
-# aparțin unor liste diferite (4.6 A, extensie_nepotrivita).
+# aparțin unor liste diferite (pdp/family.py, extensie_nepotrivita).
 FLAG_EXTENSION_MISMATCH = 0x01
 # Structura declarată de format trece de sfârșitul fișierului (de exemplu datele
 # unei secțiuni PE sau un șir din lnk).
@@ -113,7 +113,7 @@ class ScriptLanguage(IntEnum):
 
 class LnkTarget(IntEnum):
     NOT_FOUND = 0
-    INTERPRETER = 1        # lista LOLBAS de la 4.6 A (lnk_interpretor)
+    INTERPRETER = 1        # lista INTERPRETERS din pdp/lnk.py (lnk_interpretor)
     OTHER_EXECUTABLE = 2   # extensie din lista PE
     OTHER_FILE = 3
 

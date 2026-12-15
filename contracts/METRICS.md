@@ -37,7 +37,7 @@ citită drept rezultat.
 | §3.5 dispoziția de la T0 | livrat (P2.3) |
 | §3.6 prevalența în parc | livrat (P2.4) |
 | §3.7 banda minimă la T0 | livrat (P2.6), fără escaladare reală |
-| §4 oracolul, categoriile, frontiera | definit; motorul e proiectat în `PROTOCOL.md` §3 și nu există încă în cod |
+| §4 oracolul, categoriile, frontiera | definit; motorul există din decembrie 2026 (`edr-server/app/analysis/`), oracolul nu e calculat încă |
 | §5 rata de detecție | definit; depinde de oracol |
 | §6 costul observației | `settle_wait_ms` și `hash_duration_ms` livrate; latența per treaptă nu există fără trepte; ceasurile mașinilor nu sunt sincronizate (§6.1) |
 | §7 precizia numărătorului | livrat (pașii 1.3a, 1.3b), cu stadiul la §7.5 |
@@ -703,8 +703,9 @@ legat de conținut, deci locul nu schimbă rezultatul, iar un test de invarianț
 verifică asta (`PROTOCOL.md` §3.6). Varianta de dinainte, modul `always_upload`
 rulat pe endpoint, ar fi cerut motorul complet pe agent, exact ce exclude
 plafonul lui T1. Oracolul e doar analiza conținutului: reputația nu intră în el.
-Azi niciun motor de analiză nu există în cod: oracolul e o cerință de montaj, nu
-un mecanism livrat.
+Motorul există în cod din decembrie 2026, în `edr-server/app/analysis/`; până la
+pre-înregistrarea verdictelor, oracolul rămâne o cerință de montaj, nu un
+rezultat.
 
 Precizarea nu e detaliu de implementare, e precondiție de montaj. Un oracol
 calculat pe server ar cere ca fiecare fișier din corpus să ajungă acolo:

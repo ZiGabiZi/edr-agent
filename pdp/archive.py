@@ -1,6 +1,6 @@
 """
-Blocul arhivelor zip (și jar, msix, docx …): intrările și steagurile lor (4.6 A).
-================================================================================
+Blocul arhivelor zip (și jar, msix, docx …): intrările și steagurile lor.
+=========================================================================
 
 Se citește doar directorul central, prin zipfile; nicio intrare nu se
 decomprimă. Fiecare steag vine din antetul intrării sau din numele ei.

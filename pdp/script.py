@@ -1,6 +1,6 @@
 """
-Blocul scripturilor: clasele de tokeni, evadarea, linia maximă (4.6 A).
-=======================================================================
+Blocul scripturilor: clasele de tokeni, evadarea, linia maximă.
+===============================================================
 
 Familia vine din extensie (ps1, bat, cmd, vbs, js, hta, wsf, py). Tokenii urcă
 doar ca număr de apariții pe clasă, plafonat la 255; niciun șir nu pleacă din
@@ -10,21 +10,22 @@ caractere" sau „peste 2%") stau în motor.
 Cum se citește textul
 ---------------------
 UTF-16 când fișierul are marca de ordine a octeților, altfel UTF-8, cu octeții
-nevalizi înlocuiți (4.6 A). Marca UTF-8, dacă există, se scoate.
+nevalizi înlocuiți. Marca UTF-8, dacă există, se scoate.
 
 De ce re.ASCII
 --------------
-Comparațiile ignoră majusculele (4.6 A). Cu re.IGNORECASE în modul Unicode,
-câteva caractere non-ASCII se potrivesc cu litere ASCII (semnul Kelvin cu „k"),
-iar tabelele Unicode diferă între Python 3.12 (server) și 3.14 (agent). Cu
-re.ASCII, doar literele ASCII își ignoră majusculele, iar \\b, \\w și \\s sunt
-numai ASCII: același text dă aceleași numere pe ambele versiuni.
+Comparațiile ignoră majusculele, fiindcă PowerShell, cmd și VBScript nu le
+deosebesc de minuscule. Cu re.IGNORECASE în modul Unicode, câteva caractere
+non-ASCII se potrivesc cu litere ASCII (semnul Kelvin cu „k"), iar tabelele
+Unicode diferă între Python 3.12 (server) și 3.14 (agent). Cu re.ASCII, doar
+literele ASCII își ignoră majusculele, iar \\b, \\w și \\s sunt numai ASCII:
+același text dă aceleași numere pe ambele versiuni.
 
 Tokenii care sunt nume de metodă
 --------------------------------
 eval(, exec(, Execute( și ExecuteGlobal( se numără doar când nu au un punct sau
 o literă înainte. Altfel cursor.execute( din Python sau regex.exec( din JS ar
-ieși „execuție dinamică" (hotărât la B1).
+ieși „execuție dinamică".
 """
 
 import re
