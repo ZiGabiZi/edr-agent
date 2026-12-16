@@ -131,14 +131,48 @@ fiecare regiune cu numele, offsetul și lungimea ei.
 
 | Familia | Regiunile |
 |---|---|
-| PE | `headers`, `imports`, `resources` (plafonat), `entry_head`, `overlay_head`, `certificate` |
-| `msi` (OLE) | directorul OLE și fluxul tabelei de acțiuni personalizate |
-| arhive | directorul central |
+| PE | `headers`, `imports`, `resources`, `entry_head`, `overlay_head`, `certificate` |
+| `msi` (OLE) | `headers`, `ole_directory`, `custom_actions` |
+| arhive | `headers`, `central_directory` |
 | restul | `head`, `tail` |
 
 - **Plafonul pe cerere** e 64 KiB, fixat în politică.
 - **Un fișier de cel mult 64 KiB sare peste T2** și merge direct la T3: regiunile
   ar costa aproape cât fișierul.
+
+**Unde începe și unde se termină fiecare** (hotărât pe 16 decembrie 2026,
+înaintea testului de la §2.4). Toate pozițiile sunt pe disc, tăiate la sfârșitul
+fișierului. Doi agenți trebuie să dea aceiași octeți (§5.2).
+
+| Regiunea | De la | Până la |
+|---|---|---|
+| `headers`, la PE | începutul fișierului | `SizeOfHeaders` |
+| `headers`, la `msi` și arhive | începutul fișierului | 512 octeți |
+| `imports` | tabela de importuri | sfârșitul secțiunii ei |
+| `resources` | directorul de resurse | sfârșitul secțiunii lui |
+| `entry_head` | punctul de intrare | sfârșitul secțiunii lui |
+| `overlay_head` | sfârșitul ultimei secțiuni de pe disc | tabela de certificate, dacă e după el, altfel sfârșitul fișierului |
+| `certificate` | tabela de certificate | sfârșitul ei, cu mărimea din antet |
+| `ole_directory` | primul sector al directorului OLE | ultimul lui sector |
+| `custom_actions` | începutul fluxului tabelei `CustomAction` | sfârșitul fluxului |
+| `central_directory` | directorul central | sfârșitul fișierului |
+| `head`, `tail` | începutul fișierului | sfârșitul fișierului |
+
+- **Plafonul se împarte egal** între regiunile familiei. O regiune mai scurtă
+  decât cota ei se trimite întreagă, iar ce nu folosește se împarte din nou,
+  egal, între celelalte. Din una mai lungă se trimite începutul, cât cota; doar
+  din `tail` se trimite sfârșitul. Cotele sunt numere întregi, trunchiate, iar restul
+  împărțirii nu se folosește. Mărimile nu se aleg de mână: ar fi câte o judecată
+  pentru fiecare regiune.
+- **Ce lipsește e o regiune goală:** un PE fără resurse, un punct de intrare în
+  afara secțiunilor. Cota ei trece la celelalte.
+- **Un flux OLE poate sta pe bucăți.** Regiunea se trimite atunci ca mai multe
+  bucăți cu același nume, fiecare cu offsetul și lungimea ei, în ordinea
+  fluxului.
+- **O structură necitibilă** se trimite ca `head` și `tail`.
+- **`headers` la `msi` și arhive** nu era în lista inițială. Multe reguli YARA
+  citesc primii octeți ai fișierului, iar o citire din afara octeților primiți
+  face potrivirea nefolosibilă (§3.1).
 
 ### 2.4 Regula de putere
 
@@ -146,6 +180,28 @@ O treaptă există doar dacă schimbă, pe corpus, decizia celei de dinainte. Se
 verifică offline, cu oracolul și vectorii calculați pe gazdă, înaintea codului
 de protocol. O treaptă fără putere se scoate din scara implicită și se
 raportează; nu e un eșec, e un rezultat.
+
+**Ce înseamnă putere** (hotărât pe 16 decembrie 2026, înaintea testului). O
+treaptă rămâne pe scară doar dacă le îndeplinește pe amândouă:
+
+1. **schimbă decizia:** închide cel puțin un conținut pe care treptele de
+   dinainte îl lasă deschis;
+2. **economisește octeți:** scara cu ea trimite mai puțin decât scara fără ea.
+   Condiția trebuie să țină și după ce cel mai mare fișier închis de ea e scos
+   din ambele scări, ca rezultatul să nu depindă de un singur fișier.
+
+Prima condiție singură ar păstra o treaptă care închide un fișier și îi costă
+degeaba pe toate celelalte: ce nu se închide urcă oricum întreg la T3.
+
+- **Unde se judecă:** la `θ = 10`, la punctul declarat (§4.3), pe brațul rece
+  (`METRICS.md` §3.7). Brațul semiînzestrat și grila lui `α` se raportează
+  alături.
+- **În ce ordine:** întâi T1, față de scara care trece de la T0 direct la T3;
+  apoi T2, față de scara rămasă după primul pas.
+- **Cât costă o cerere:** 1 KiB la T1 și la T2, plus octeții regiunilor la T2.
+  Cei 1 KiB sunt o judecată, aleasă larg, cât timp plicul cererii nu există:
+  vectorul are cel mult 40 de octeți. Cererea T3 economisită nu se scade, deci
+  socoteala e în defavoarea treptei.
 
 ---
 

@@ -449,14 +449,14 @@ cunoscută:
 ## Ce urmează
 
 **Treapta T1, legată de capăt la capăt.** Regulile sunt în `PROTOCOL.md`, iar
-vectorul îl calculează deja `pdp/`. Rămân, în ordine:
+vectorul îl calculează deja `pdp/`. Oracolul, adică verdictul motorului pe
+fișierul întreg pentru fiecare conținut din corpus, e calculat și publicat în
+[edr-server](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/oracol-1-rezultate.md).
+Rămân, în ordine:
 
-1. oracolul: motorul de pe server rulat pe fișierul întreg, pentru fiecare
-   conținut din corpus. Motorul și scriptul care îl rulează sunt scrise și
-   testate în [edr-server](https://github.com/ZiGabiZi/edr-server); rămân
-   pre-înregistrarea, comisă înainte, și rularea;
-2. testul offline că T1 poate decide destule fișiere cât să merite;
-3. agentul care calculează vectorul la cerere și canalul prin care serverul îl
+1. testul offline că T1 și T2 închid destule fișiere cât să merite, după
+   criteriul din `PROTOCOL.md` §2.4;
+2. agentul care calculează vectorul la cerere și canalul prin care serverul îl
    cere, într-o versiune nouă a contractului de fir.
 
 Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere
