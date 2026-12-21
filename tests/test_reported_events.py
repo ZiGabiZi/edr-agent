@@ -49,6 +49,17 @@ _SHA = "a" * 64
 _OTHER_SHA = "b" * 64
 
 
+# Coada de dinaintea tabelei, așa cum a rămas pe mașinile deja instalate.
+_OLD_SCHEMA = """
+    CREATE TABLE event_spool (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        payload    TEXT    NOT NULL,
+        created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        attempts   INTEGER NOT NULL DEFAULT 0
+    )
+"""
+
+
 def _event(**changes: Any) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "client_event_id": str(uuid4()),
@@ -552,6 +563,158 @@ class FailedWritesLeaveBothTablesAloneTests(_ReportedTestCase):
                 self.assertEqual(self.state(event), PENDING)
                 self.assertIsNone(self.started_at(event))
                 self.assertEqual(spool.pending_count(), before)
+
+
+class EventsFoundAtStartupTests(_ReportedTestCase):
+    def _old_queue(self, *rows: Any) -> None:
+        with closing(sqlite3.connect(str(self.db_path))) as connection:
+            connection.execute(_OLD_SCHEMA)
+            connection.executemany(
+                "INSERT INTO event_spool (payload, attempts) VALUES (?, ?)", rows
+            )
+            connection.commit()
+
+    def _rows(self) -> List[Any]:
+        return self.query("SELECT * FROM reported_events ORDER BY spool_id")
+
+    def test_waiting_events_get_a_row(self) -> None:
+        never_sent, tried = _event(), _event(sha256=_OTHER_SHA)
+        self._old_queue((json.dumps(never_sent), 0), (json.dumps(tried), 3))
+        spool = self.open_spool()
+
+        self.assertEqual(
+            self._rows(),
+            [
+                (never_sent["client_event_id"], 1, never_sent["file_path"], _SHA,
+                 1234, PENDING, self.now, None),
+                (tried["client_event_id"], 2, tried["file_path"], _OTHER_SHA,
+                 1234, PENDING, self.now, self.now),
+            ],
+        )
+        self.assertIsNone(spool.find_reported(never_sent["client_event_id"], _SHA))
+        self.assertIsNotNone(spool.find_reported(tried["client_event_id"], _OTHER_SHA))
+
+    def test_the_queue_itself_does_not_change(self) -> None:
+        self._old_queue((json.dumps(_event()), 2), ('{"event_type": "agent_started"}', 0))
+        before = self.query("SELECT * FROM event_spool")
+        self.open_spool()
+
+        self.assertEqual(self.query("SELECT * FROM event_spool"), before)
+
+    def test_a_found_event_is_delivered_like_any_other(self) -> None:
+        event = _event()
+        self._old_queue((json.dumps(event), 0))
+        spool = self.open_spool()
+        [(row_id, _payload)] = spool.peek_batch(10)
+        spool.mark_dispatch_started(row_id)
+        spool.mark_sent(row_id)
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertEqual(spool.pending_count(), 0)
+
+    def test_starting_again_adds_and_changes_nothing(self) -> None:
+        self._old_queue((json.dumps(_event()), 0), (json.dumps(_event()), 1))
+        self.open_spool()
+        before = self._rows()
+        for _ in range(2):
+            self.now += 60
+            self.reopen()
+
+        self.assertEqual(self._rows(), before)
+
+    def test_existing_rows_keep_their_state(self) -> None:
+        spool = self.open_spool(max_events=2)
+        accepted, rejected, abandoned = (self.add(spool) for _ in range(3))
+        waiting = self.add(spool)
+        self.assertEqual(self.state(accepted), ABANDONED)
+        spool.mark_sent(self.row_id(accepted))
+        spool.mark_rejected(self.row_id(rejected))
+        spool._remove_event(self.row_id(abandoned), spool._reported.mark_abandoned)
+        spool.mark_dispatch_started(self.row_id(waiting))
+        spool.record_attempt(self.row_id(waiting))
+        before = self._rows()
+
+        self.now += 60
+        self.reopen(max_events=2)
+        self.assertEqual(self._rows(), before)
+        self.assertEqual(
+            [self.state(event) for event in (accepted, rejected, abandoned, waiting)],
+            [ACCEPTED, REJECTED, ABANDONED, PENDING],
+        )
+
+    def test_only_the_missing_row_is_added(self) -> None:
+        """O versiune veche a rulat între timp și a adăugat un eveniment fără rând."""
+        spool = self.open_spool()
+        known, added_by_old_agent = self.add(spool), _event()
+        self._close_all()
+        with closing(sqlite3.connect(str(self.db_path))) as old_agent:
+            old_agent.execute(
+                "INSERT INTO event_spool (payload) VALUES (?)",
+                (json.dumps(added_by_old_agent),),
+            )
+            old_agent.commit()
+        [known_row] = self._rows()
+
+        self.now += 60
+        self.open_spool()
+        self.assertEqual(self._rows()[0], known_row)
+        self.assertEqual(len(self._rows()), 2)
+        self.assertEqual(self.state(known), PENDING)
+        self.assertEqual(self.state(added_by_old_agent), PENDING)
+
+    def test_unusable_events_do_not_stop_the_agent_from_starting(self) -> None:
+        good = _event()
+        self._old_queue(
+            ("{nu e json", 0),
+            ("", 0),
+            ("[]", 0),
+            ("null", 0),
+            ('"text"', 1),
+            ('{"event_type": "agent_started"}', 1),
+            (json.dumps(_event(sha256="A" * 64)), 0),
+            (json.dumps(_event(file_size=2**70)), 0),
+            (json.dumps(_event(file_path="C:\\\ud800.exe")), 0),
+            (json.dumps(good), 0),
+        )
+        spool = self.open_spool()
+
+        self.assertEqual(
+            self.query("SELECT client_event_id FROM reported_events"),
+            [(good["client_event_id"],)],
+        )
+        self.assertEqual(spool.pending_count(), 10)
+
+    def test_the_same_event_twice_in_the_queue_gets_one_row(self) -> None:
+        event = _event()
+        self._old_queue((json.dumps(event), 0), (json.dumps(event), 0))
+        spool = self.open_spool()
+
+        self.assertEqual([row[1] for row in self._rows()], [1])
+        self.assertEqual(spool.pending_count(), 2)
+
+    def test_an_interrupted_start_leaves_no_partial_rows(self) -> None:
+        events = [_event(), _event(sha256=_OTHER_SHA)]
+        self._old_queue(*((json.dumps(event), 0) for event in events))
+        self.reopen()
+        with closing(sqlite3.connect(str(self.db_path))) as connection:
+            connection.execute("DELETE FROM reported_events")
+            connection.execute(
+                "CREATE TRIGGER block_second BEFORE INSERT ON reported_events "
+                f"WHEN NEW.sha256 = '{_OTHER_SHA}' "
+                "BEGIN SELECT RAISE(ABORT, 'insert blocat'); END"
+            )
+            connection.commit()
+        self._close_all()
+
+        with self.assertRaises(EventSpoolError):
+            self.open_spool()
+        self.assertEqual(self._rows(), [])
+
+        with closing(sqlite3.connect(str(self.db_path))) as connection:
+            connection.execute("DROP TRIGGER block_second")
+            connection.commit()
+        self.open_spool()
+        self.assertEqual([self.state(event) for event in events], [PENDING, PENDING])
 
 
 class KilledProcessTests(_ReportedTestCase):

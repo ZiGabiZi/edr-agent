@@ -36,6 +36,7 @@ Limită:
     Rândurile nu se șterg încă, deci tabela crește cu fiecare fișier raportat.
 """
 
+import json
 import logging
 import re
 import sqlite3
@@ -129,6 +130,36 @@ class ReportedEvents:
     def create_schema(self, connection: sqlite3.Connection) -> None:
         for statement in _SCHEMA:
             connection.execute(statement)
+
+    def add_missing(self, connection: sqlite3.Connection, now: float) -> None:
+        """
+        Face rânduri pentru evenimentele din coadă care nu au.
+
+        Apar când agentul e actualizat cu evenimente încă netrimise. Rândurile
+        existente își păstrează starea.
+        """
+        waiting = connection.execute(
+            "SELECT id, payload FROM event_spool "
+            "WHERE id NOT IN (SELECT spool_id FROM reported_events) ORDER BY id"
+        ).fetchall()
+
+        for spool_id, serialized_payload in waiting:
+            try:
+                payload = json.loads(serialized_payload)
+            except ValueError:
+                # peek_batch() îl elimină și scrie în jurnal.
+                continue
+            self.add(connection, spool_id, payload, now)
+
+        # `attempts` crește doar după o trimitere eșuată, deci evenimentul a
+        # plecat cel puțin o dată. Momentul exact nu s-a păstrat; se scrie cel
+        # al pornirii.
+        connection.execute(
+            "UPDATE reported_events SET dispatch_started_at = ? "
+            "WHERE dispatch_started_at IS NULL "
+            "AND spool_id IN (SELECT id FROM event_spool WHERE attempts > 0)",
+            (now,),
+        )
 
     def add(
         self,

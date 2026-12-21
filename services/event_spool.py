@@ -111,15 +111,25 @@ class EventSpool:
                 str(self.db_path),
                 check_same_thread=False,
             )
-            self._connection.execute("PRAGMA journal_mode=WAL")
-            self._connection.execute("PRAGMA synchronous=FULL")
-            self._connection.execute(self._SCHEMA)
-            self._reported.create_schema(self._connection)
-            self._connection.commit()
+            try:
+                self._prepare_database()
+            except BaseException:
+                # Rămasă deschisă, conexiunea ar ține tranzacția începută și
+                # baza blocată. Închiderea anulează ce nu s-a confirmat.
+                self._connection.close()
+                raise
         except sqlite3.Error as error:
             raise EventSpoolError(
                 f"Could not open event spool database {self.db_path}: {error}"
             ) from error
+
+    def _prepare_database(self) -> None:
+        self._connection.execute("PRAGMA journal_mode=WAL")
+        self._connection.execute("PRAGMA synchronous=FULL")
+        self._connection.execute(self._SCHEMA)
+        self._reported.create_schema(self._connection)
+        self._reported.add_missing(self._connection, self._clock())
+        self._connection.commit()
 
     def enqueue(self, event_payload: Dict[str, Any]) -> None:
         """
