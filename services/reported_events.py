@@ -33,14 +33,23 @@ Cât ține agentul minte:
     pornire și la adăugări, dar regula nu depinde de ștergere: pe o mașină
     liniștită, un rând expirat poate rămâne pe disc, însă nu se mai poate cere.
 
+    Tabela are și un plafon de rânduri. Peste el se șterg întâi cele mai vechi
+    rânduri încheiate, chiar dacă n-au împlinit 7 zile. Câte s-au pierdut așa se
+    numără pe disc, ca un refuz să se poată explica și după o repornire.
+
+De ce se ține numărul de rânduri în memorie:
+    COUNT(*) parcurge toată tabela, iar plafonul se verifică la fiecare adăugare.
+    Numărul se schimbă abia după commit; altfel, o tranzacție anulată l-ar lăsa
+    greșit.
+
 Cine ține tranzacția:
     EventSpool. Metodele de aici primesc conexiunea, nu fac commit și cer ca
     lacătul cozii să fie deținut. Așa, evenimentul și rândul lui se scriu sau
     se anulează împreună.
 
 Limite:
-    - Numărul de rânduri nu are încă plafon: în 7 zile, tabela crește cu fiecare
-      fișier raportat.
+    - Rândurile `pending` pot depăși plafonul, fiindcă nu se șterg. În
+      funcționarea normală le mărginește plafonul cozii.
     - Vechimea se măsoară cu ceasul mașinii, fiindcă trebuie să țină și peste o
       repornire. Un ceas dat înainte expiră rândurile mai devreme, iar unul dat
       înapoi le ține mai mult.
@@ -59,6 +68,13 @@ REJECTED = "rejected"
 ABANDONED = "abandoned"
 
 RETENTION_SECONDS = 7 * 24 * 60 * 60
+DEFAULT_MAX_REPORTED_ROWS = 100_000
+
+# Cu tabela plină, fiecare adăugare șterge un rând. Un avertisment pentru
+# fiecare ar umple jurnalul.
+_EARLY_REMOVAL_LOG_EVERY = 1_000
+
+_REMOVED_EARLY = "reported_rows_removed_early"
 
 # Câte rânduri expirate se șterg cel mult la o adăugare. După o pauză lungă pot
 # expira toate odată, iar ștergerea lor într-o singură tranzacție ar ține
@@ -95,6 +111,12 @@ _SCHEMA = (
     CREATE INDEX IF NOT EXISTS reported_events_by_age
         ON reported_events (state_changed_at) WHERE state != '{PENDING}'
     """,
+    """
+    CREATE TABLE IF NOT EXISTS spool_counters (
+        name  TEXT    PRIMARY KEY NOT NULL,
+        value INTEGER NOT NULL
+    )
+    """,
 )
 
 
@@ -105,6 +127,14 @@ class ReportedEvent(NamedTuple):
     file_path: str
     sha256: str
     file_size: int
+
+
+class TableChange(NamedTuple):
+    """Ce a schimbat în tabelă o tranzacție încă neconfirmată."""
+
+    rows_added: int
+    rows_removed: int
+    removed_early: int
 
 
 def reported_event_from_payload(payload: Any) -> Optional[ReportedEvent]:
@@ -146,8 +176,14 @@ def reported_event_from_payload(payload: Any) -> Optional[ReportedEvent]:
 class ReportedEvents:
     """Operațiile pe tabelă. Tranzacția și lacătul sunt ale apelantului."""
 
-    def __init__(self, logger: logging.Logger):
+    def __init__(
+        self, logger: logging.Logger, max_rows: int = DEFAULT_MAX_REPORTED_ROWS
+    ):
         self.logger = logger
+        self.max_rows = max_rows
+        self.row_count = 0
+        self.removed_early = 0
+        self._early_removal_announced = False
 
     def create_schema(self, connection: sqlite3.Connection) -> None:
         for statement in _SCHEMA:
@@ -158,14 +194,95 @@ class ReportedEvents:
         connection: sqlite3.Connection,
         now: float,
         limit: int = _EXPIRED_ROWS_PER_WRITE,
-    ) -> None:
-        """Șterge cele mai vechi rânduri expirate; o limită negativă le ia pe toate."""
+    ) -> int:
+        """
+        Șterge cele mai vechi rânduri expirate și întoarce câte au fost.
+
+        O limită negativă le ia pe toate.
+        """
         connection.execute(
             "DELETE FROM reported_events WHERE rowid IN ("
             f"SELECT rowid FROM reported_events WHERE state != '{PENDING}' "
             "AND state_changed_at < ? ORDER BY state_changed_at LIMIT ?)",
             (now - RETENTION_SECONDS, limit),
         )
+        return self._changed_rows(connection)
+
+    def remove_over_cap(self, connection: sqlite3.Connection, rows: int) -> int:
+        """
+        Aduce tabela, care are `rows` rânduri, la plafon. Întoarce câte a șters.
+
+        Se aleg cele mai vechi rânduri încheiate. Cele `pending` rămân, fiindcă
+        evenimentul lor încă urmează să plece.
+        """
+        overflow = rows - self.max_rows
+        if overflow <= 0:
+            return 0
+
+        connection.execute(
+            "DELETE FROM reported_events WHERE rowid IN ("
+            f"SELECT rowid FROM reported_events WHERE state != '{PENDING}' "
+            "ORDER BY state_changed_at LIMIT ?)",
+            (overflow,),
+        )
+        removed = self._changed_rows(connection)
+        if removed:
+            connection.execute(
+                "INSERT INTO spool_counters (name, value) VALUES (?, ?) "
+                "ON CONFLICT (name) DO UPDATE SET value = value + excluded.value",
+                (_REMOVED_EARLY, removed),
+            )
+        return removed
+
+    def make_room(
+        self, connection: sqlite3.Connection, rows_added: int, now: float
+    ) -> TableChange:
+        """Șterge, după o adăugare, ce a expirat și ce trece de plafon."""
+        expired = self.remove_expired(connection, now)
+        removed_early = self.remove_over_cap(
+            connection, self.row_count + rows_added - expired
+        )
+        return TableChange(rows_added, expired + removed_early, removed_early)
+
+    def committed(self, change: TableChange) -> None:
+        """Trece în memorie ce tocmai s-a confirmat pe disc."""
+        self.row_count += change.rows_added - change.rows_removed
+        if not change.removed_early:
+            return
+
+        before = self.removed_early
+        self.removed_early += change.removed_early
+        reached_next_step = (
+            before // _EARLY_REMOVAL_LOG_EVERY
+            != self.removed_early // _EARLY_REMOVAL_LOG_EVERY
+        )
+        if reached_next_step or not self._early_removal_announced:
+            self._early_removal_announced = True
+            self.logger.warning(
+                "Reported files table is full (max=%d): %d record(s) removed before "
+                "their retention ended, in total. Requests for them will be refused.",
+                self.max_rows,
+                self.removed_early,
+            )
+
+    def load_totals(self, connection: sqlite3.Connection) -> None:
+        """Citește totalurile confirmate pe disc. Se apelează la pornire."""
+        self.row_count = self.count_rows(connection)
+        row = connection.execute(
+            "SELECT value FROM spool_counters WHERE name = ?", (_REMOVED_EARLY,)
+        ).fetchone()
+        self.removed_early = row[0] if row is not None else 0
+
+    @staticmethod
+    def count_rows(connection: sqlite3.Connection) -> int:
+        (count,) = connection.execute("SELECT COUNT(*) FROM reported_events").fetchone()
+        return count
+
+    @staticmethod
+    def _changed_rows(connection: sqlite3.Connection) -> int:
+        """Câte rânduri a schimbat ultimul INSERT, UPDATE sau DELETE."""
+        (count,) = connection.execute("SELECT changes()").fetchone()
+        return count
 
     def add_missing(self, connection: sqlite3.Connection, now: float) -> None:
         """
@@ -203,9 +320,9 @@ class ReportedEvents:
         spool_id: int,
         payload: Any,
         now: float,
-    ) -> None:
+    ) -> int:
         """
-        Adaugă rândul unui eveniment din coadă.
+        Adaugă rândul unui eveniment din coadă. Întoarce câte rânduri a scris.
 
         Un rând care nu se poate scrie nu oprește evenimentul: detecția
         contează mai mult decât posibilitatea de a cere dovezi mai târziu.
@@ -218,10 +335,10 @@ class ReportedEvents:
                 spool_id,
                 error,
             )
-            return
+            return 0
 
         if event is None:
-            return
+            return 0
 
         connection.execute(
             "INSERT INTO reported_events (client_event_id, spool_id, file_path, "
@@ -237,7 +354,7 @@ class ReportedEvents:
                 now,
             ),
         )
-        (added,) = connection.execute("SELECT changes()").fetchone()
+        added = self._changed_rows(connection)
         if not added:
             self.logger.warning(
                 "Spooled event id=%d reuses client_event_id %s; the first event keeps "
@@ -245,6 +362,7 @@ class ReportedEvents:
                 spool_id,
                 event.client_event_id,
             )
+        return added
 
     def mark_dispatch_started(
         self, connection: sqlite3.Connection, spool_id: int, now: float

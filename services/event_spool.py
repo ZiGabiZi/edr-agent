@@ -57,7 +57,11 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from services.reported_events import ReportedEvent, ReportedEvents
+from services.reported_events import (
+    DEFAULT_MAX_REPORTED_ROWS,
+    ReportedEvent,
+    ReportedEvents,
+)
 
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
@@ -96,6 +100,7 @@ class EventSpool:
         db_path: Path = DEFAULT_SPOOL_PATH,
         max_events: int = DEFAULT_MAX_SPOOLED_EVENTS,
         logger: Optional[logging.Logger] = None,
+        max_reported_rows: int = DEFAULT_MAX_REPORTED_ROWS,
         clock: Callable[[], float] = time.time,
     ):
         self.db_path = Path(db_path)
@@ -103,7 +108,7 @@ class EventSpool:
         self.logger = logger or logging.getLogger(__name__)
         self._lock = threading.Lock()
         self._clock = clock
-        self._reported = ReportedEvents(self.logger)
+        self._reported = ReportedEvents(self.logger, max_reported_rows)
 
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,7 +136,11 @@ class EventSpool:
         now = self._clock()
         self._reported.remove_expired(self._connection, now, limit=-1)
         self._reported.add_missing(self._connection, now)
+        self._reported.remove_over_cap(
+            self._connection, self._reported.count_rows(self._connection)
+        )
         self._connection.commit()
+        self._reported.load_totals(self._connection)
 
     def enqueue(self, event_payload: Dict[str, Any]) -> None:
         """
@@ -155,9 +164,9 @@ class EventSpool:
                 (row_id,) = self._connection.execute(
                     "SELECT last_insert_rowid()"
                 ).fetchone()
-                self._reported.add(self._connection, row_id, event_payload, now)
-                self._reported.remove_expired(self._connection, now)
+                added = self._reported.add(self._connection, row_id, event_payload, now)
                 dropped = self._evict_oldest_if_full_locked(now)
+                change = self._reported.make_room(self._connection, added, now)
                 self._connection.commit()
             except sqlite3.Error as error:
                 self._rollback_quietly_locked()
@@ -166,6 +175,7 @@ class EventSpool:
             # Abia după commit: dacă tranzacția eșuează, rollback-ul anulează
             # și ștergerea, iar un mesaj scris înainte ar anunța pierderea unor
             # evenimente care sunt încă în coadă.
+            self._reported.committed(change)
             if dropped:
                 self.logger.warning(
                     "Event spool reached capacity (max=%d): dropped %d oldest event(s).",
@@ -353,6 +363,11 @@ class EventSpool:
                 )
             except sqlite3.Error as error:
                 raise EventSpoolError(f"Could not read reported files: {error}") from error
+
+    def reported_removed_early(self) -> int:
+        """Câte rânduri s-au șters din cauza plafonului, de când există baza."""
+        with self._lock:
+            return self._reported.removed_early
 
     def close(self) -> None:
         """Închide conexiunea la baza de date a cozii."""

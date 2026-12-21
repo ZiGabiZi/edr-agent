@@ -33,6 +33,7 @@ from services.event_spool import EventSpool, EventSpoolError
 from services.reported_events import (
     ABANDONED,
     ACCEPTED,
+    DEFAULT_MAX_REPORTED_ROWS,
     PENDING,
     REJECTED,
     RETENTION_SECONDS,
@@ -107,19 +108,20 @@ class _ReportedTestCase(unittest.TestCase):
             getattr(connection, "inner", connection).close()
         self._open.clear()
 
-    def open_spool(self, max_events: int = 100) -> EventSpool:
+    def open_spool(self, max_events: int = 100, max_rows: int = 1_000) -> EventSpool:
         spool = EventSpool(
             db_path=self.db_path,
             max_events=max_events,
             logger=self.logger,
+            max_reported_rows=max_rows,
             clock=lambda: self.now,
         )
         self._open.append(spool)
         return spool
 
-    def reopen(self, max_events: int = 100) -> EventSpool:
+    def reopen(self, max_events: int = 100, max_rows: int = 1_000) -> EventSpool:
         self._close_all()
-        return self.open_spool(max_events)
+        return self.open_spool(max_events, max_rows)
 
     def query(self, sql: str, *parameters: Any) -> List[Any]:
         with closing(sqlite3.connect(str(self.db_path))) as reader:
@@ -679,6 +681,137 @@ class RetentionTests(_ReportedTestCase):
         self.assertTrue(self._can_request(spool, event))
 
 
+class RowCapTests(_ReportedTestCase):
+    def _accepted(self, spool: EventSpool) -> Dict[str, Any]:
+        event = self.add(spool)
+        spool.mark_sent(self.row_id(event))
+        return event
+
+    def assert_totals_match_the_disk(self, spool: EventSpool) -> None:
+        [(rows,)] = self.query("SELECT COUNT(*) FROM reported_events")
+        counter = self.query("SELECT value FROM spool_counters")
+        self.assertEqual(spool._reported.row_count, rows)
+        self.assertEqual(spool.reported_removed_early(), counter[0][0] if counter else 0)
+
+    def test_the_default_cap(self) -> None:
+        self.assertEqual(DEFAULT_MAX_REPORTED_ROWS, 100_000)
+
+    def test_the_oldest_final_row_leaves_first(self) -> None:
+        """Contează când s-a încheiat evenimentul, nu când a intrat în coadă."""
+        spool = self.open_spool(max_rows=3)
+        waiting, late = self.add(spool), self.add(spool)
+        self.now += 1
+        early = self._accepted(spool)
+        self.now += 1
+        spool.mark_sent(self.row_id(late))
+        self.assertEqual(spool.reported_removed_early(), 0)
+
+        with self.assertLogs(self.logger, level="WARNING") as logs:
+            newest = self.add(spool)
+
+        self.assertIn("is full (max=3): 1 record(s)", logs.output[0])
+        self.assertIsNone(self.state(early))
+        self.assertIsNone(spool.find_reported(early["client_event_id"], _SHA))
+        self.assertEqual(
+            [self.state(event) for event in (waiting, late, newest)],
+            [PENDING, ACCEPTED, PENDING],
+        )
+        self.assertEqual(spool.reported_removed_early(), 1)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_pending_rows_may_exceed_the_cap(self) -> None:
+        spool = self.open_spool(max_rows=2)
+        with self.assertNoLogs(self.logger, level="WARNING"):
+            events = [self.add(spool) for _ in range(4)]
+        self.assertEqual([self.state(event) for event in events], [PENDING] * 4)
+        self.assertEqual(spool.reported_removed_early(), 0)
+
+        # Când se pot șterge, tabela revine la plafon dintr-o singură adăugare.
+        for event in events:
+            spool.mark_sent(self.row_id(event))
+        self.add(spool)
+        self.assertEqual(spool._reported.row_count, 2)
+        self.assertEqual(spool.reported_removed_early(), 3)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_expired_rows_make_room_and_are_not_counted(self) -> None:
+        spool = self.open_spool(max_rows=2)
+        expired = self._accepted(spool)
+        self.now += RETENTION_SECONDS
+        recent = self._accepted(spool)
+        self.now += 1
+        self.add(spool)
+
+        self.assertIsNone(self.state(expired))
+        self.assertEqual(self.state(recent), ACCEPTED)
+        self.assertEqual(spool.reported_removed_early(), 0)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_events_without_a_row_do_not_count(self) -> None:
+        spool = self.open_spool(max_rows=1)
+        event = self._accepted(spool)
+        for _ in range(3):
+            spool.enqueue({"event_type": "agent_started"})
+        with self.assertLogs(self.logger, level="WARNING"):
+            spool.enqueue(dict(event))
+            spool.enqueue(_event(file_size=-1))
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertEqual(spool.reported_removed_early(), 0)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_the_counter_survives_a_restart(self) -> None:
+        spool = self.open_spool(max_rows=1)
+        for _ in range(3):
+            self._accepted(spool)
+        self.assertEqual(spool.reported_removed_early(), 2)
+
+        spool = self.reopen(max_rows=1)
+        self.assertEqual(spool.reported_removed_early(), 2)
+        self._accepted(spool)
+        self.assertEqual(spool.reported_removed_early(), 3)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_a_lowered_cap_is_applied_at_startup(self) -> None:
+        spool = self.open_spool()
+        events = []
+        for _ in range(5):
+            events.append(self._accepted(spool))
+            self.now += 1
+
+        spool = self.reopen(max_rows=2)
+        self.assertEqual(
+            [self.state(event) for event in events], [None] * 3 + [ACCEPTED] * 2
+        )
+        self.assertEqual(spool.reported_removed_early(), 3)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_a_failed_addition_changes_neither_the_disk_nor_the_totals(self) -> None:
+        spool = self.open_spool(max_rows=1)
+        event = self._accepted(spool)
+        spool._connection = _CommitFailsOnce(spool._connection)  # type: ignore[assignment]
+        with self.assertNoLogs(self.logger, level="WARNING"):
+            with self.assertRaises(EventSpoolError):
+                self.add(spool)
+        spool.mark_sent(999_999)
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertEqual(spool._reported.row_count, 1)
+        self.assertEqual(spool.reported_removed_early(), 0)
+        self.assert_totals_match_the_disk(spool)
+
+    def test_a_full_table_is_not_announced_for_every_event(self) -> None:
+        spool = self.open_spool(max_rows=1)
+        with patch("services.reported_events._EARLY_REMOVAL_LOG_EVERY", 5):
+            with self.assertLogs(self.logger, level="WARNING") as logs:
+                for _ in range(12):
+                    self._accepted(spool)
+
+        # 11 rânduri șterse: se anunță primul, al cincilea și al zecelea.
+        self.assertEqual(spool.reported_removed_early(), 11)
+        self.assertEqual(len(logs.output), 3)
+
+
 class EventsFoundAtStartupTests(_ReportedTestCase):
     def _old_queue(self, *rows: Any) -> None:
         with closing(sqlite3.connect(str(self.db_path))) as connection:
@@ -878,7 +1011,7 @@ class KilledProcessTests(_ReportedTestCase):
 class ConcurrentUseTests(_ReportedTestCase):
     def test_producers_and_the_consumer_leave_consistent_tables(self) -> None:
         """Amprentarea adaugă, dispatcher-ul golește, iar coada mică evacuează."""
-        spool = self.open_spool(max_events=10)
+        spool = self.open_spool(max_events=10, max_rows=60)
         self.logger.setLevel(logging.CRITICAL)
         self.addCleanup(self.logger.setLevel, logging.NOTSET)
         failures: List[BaseException] = []
@@ -924,7 +1057,8 @@ class ConcurrentUseTests(_ReportedTestCase):
             [(0,)],
         )
         [(rows,)] = self.query("SELECT COUNT(*) FROM reported_events")
-        self.assertEqual(rows, 180)
+        self.assertEqual(rows, spool._reported.row_count)
+        self.assertEqual(rows + spool.reported_removed_early(), 180)
 
 
 class DispatcherStatesTests(_ReportedTestCase):
