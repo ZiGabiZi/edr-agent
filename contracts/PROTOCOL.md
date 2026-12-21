@@ -15,16 +15,18 @@ calificare trimite la o secțiune a **acestui** document; o secțiune din alt
 contract se scrie calificat, `METRICS.md §4.1`; o secțiune a lucrării poartă
 prefixul `L`.
 
-**Stadiul** (15 decembrie 2026). Regulile au fost hotărâte pe hârtie, înainte
+**Stadiul** (21 decembrie 2026). Regulile au fost hotărâte pe hârtie, înainte
 de orice cod.
 
 - **Livrate pe fir:** T0 și banda minimă de la T0 (`METRICS.md` §3.5–§3.7).
 - **Scrise, dar nefolosite încă între agent și server:** extractorul vectorului
   T1 (`pdp/`, identic în ambele repo-uri) și motorul
   (`edr-server/app/analysis/`).
-- **Doar definite aici:** drumul treptelor T1–T3, mașina de stări și canalul de
-  escaladare. Contractul de fir rămâne v12 până la prima lor implementare
+- **Doar definite aici:** drumul treptelor T1 și T3, mașina de stări și canalul
+  de escaladare. Contractul de fir rămâne v12 până la prima lor implementare
   (§6.9).
+- **Scoasă din scara implicită:** T2, după testul offline (§2.4). Regulile ei
+  rămân scrise, dar nu se implementează.
 
 ---
 
@@ -58,6 +60,23 @@ nimic.
 
 Doar dovada T3 e verificată de server. T1 și T2 sunt afirmații ale agentului;
 consecința e la §5.2 și §9.
+
+**Scara implicită e T0 → T1 → T3** (hotărât pe 21 decembrie 2026). T2 n-a avut
+putere la testul de la §2.4. Regulile ei din restul documentului rămân scrise, dar
+se aplică doar dacă T2 revine pe scară, printr-o pre-înregistrare nouă: regiunile
+(§2.3), confirmarea cu amprentele lor (§5.2) și câmpurile ei din canal (§6).
+Rezultatele publicate se sprijină pe ele, deci nu se șterg.
+
+**Regulile YARA rulează doar pe server** (hotărât pe 21 decembrie 2026). O
+comparație offline a arătat că, rulate pe agent, ar scădea octeții brațului rece
+de la 27,85 GiB la cel mult 37,90 MiB
+(`edr-server/measurements/yara-agent-1-rezultate.md`). Rămân pe server din două
+motive:
+
+- **un `nedetectat` ar fi doar cuvântul agentului** (§9). Cu ele pe server,
+  la `α = 1`, el vine dintr-un fișier pe care serverul l-a primit și l-a verificat;
+- **scara ar deveni trivială:** cel mult 34 de conținuturi ar mai trece de T1, sub
+  pragul de 100 al criteriului 1 (`METRICS.md` §3.7).
 
 ### 2.1 Vectorul T1
 
@@ -125,6 +144,8 @@ Motorul folosește doar `validă`.
   folosește valoarea trimisă de agent.
 
 ### 2.3 Regiunile T2
+
+T2 nu e în scara implicită (§2); regulile de aici se aplică doar dacă revine.
 
 Serverul cere regiunile **după nume**; agentul le rezolvă în offseturi și trimite
 fiecare regiune cu numele, offsetul și lungimea ei.
@@ -202,6 +223,16 @@ degeaba pe toate celelalte: ce nu se închide urcă oricum întreg la T3.
   Cei 1 KiB sunt o judecată, aleasă larg, cât timp plicul cererii nu există:
   vectorul are cel mult 40 de octeți. Cererea T3 economisită nu se scade, deci
   socoteala e în defavoarea treptei.
+
+**Ce a ieșit** (16 decembrie 2026, `edr-server/measurements/putere-1-rezultate.md`):
+
+| Treapta | Cereri | Închise | Octeți economisiți | Putere |
+|---|---|---|---|---|
+| T1 | 919 | 54 | 54,56 MiB, adică 0,19% | da: rămâne pe scară |
+| T2 | 559 | 1 | −23,14 MiB | nu: iese din scara implicită |
+
+Rezultatul ține de oracolul, de regiunile și de corpusul de acum. Alte regiuni sau
+alte reguli YARA cer o pre-înregistrare nouă, nu o reinterpretare a acestui test.
 
 ---
 
@@ -445,7 +476,8 @@ afirmație.
 Serverul cere treapta următoare doar dacă ea poate evalua cel puțin un indicator
 încă neevaluat care schimbă marginea. Altfel o sare: dacă singurii indicatori
 rămași cer tot fișierul, se trece direct la T3. Scara rămâne fixă ca ordine, nu
-ca drum (§8).
+ca drum (§8). În scara implicită (§2), ce nu se
+decide la T1 urcă direct la T3.
 
 ### 4.5 Funcția de cost
 
@@ -599,7 +631,8 @@ politică (de exemplu 3). Expirarea e eșec al agentului întrebat, nu abținere
 
 ### 5.5 Plafonul de divulgare
 
-Treapta maximă permisă de politică: `T1`, `T2` sau `T3`, una pe toată politica.
+Treapta maximă permisă de politică: `T1` sau `T3`, una pe toată politica. `T2` ar
+avea sens doar dacă treapta revine pe scară (§2).
 Un plafon pe director rămâne extensie (§10).
 
 ### 5.6 Ce se stochează
@@ -684,7 +717,7 @@ mult 16 cereri pe răspuns.
 | Câmp | Ce e |
 |---|---|
 | `request_id` | UUID generat de server; cheia idempotenței |
-| `tier` | `T1`, `T2` sau `T3` |
+| `tier` | `T1` sau `T3`; `T2` doar dacă treapta revine pe scară (§2) |
 | `sha256` | conținutul cerut |
 | `client_event_id` | evenimentul prin care agentul a raportat amprenta |
 | `regions` | la T2 și la confirmarea unui verdict T2: numele regiunilor (§2.3) |
@@ -787,9 +820,10 @@ Fără ele, cererea de conținut ar fi o primitivă de exfiltrare.
 - **v13:** `disclosure_requests`, `POST /api/disclosures` pentru T1,
   `request_pending`;
 - **v14:** T3;
-- **v15:** T2 și confirmarea cu amprentele regiunilor.
+- **v15:** T2 și confirmarea cu amprentele regiunilor. **Nu se mai face** cât T2
+  nu e pe scară (§2).
 
-Drumul T0 → T1 → T3 există astfel înaintea lui T2. Agentul se comite primul.
+Drumul T0 → T1 → T3 e deci complet cu v14. Agentul se comite primul.
 
 ---
 
@@ -805,13 +839,14 @@ măsoară doar cât costă, cu citirea de pe disc inclusă.
 
 ## 8. Scara fixă și modul adaptiv
 
-- **Scara fixă** T0 → T1 → T2 → T3, cu sărirea treptelor inutile (§4.4), e
-  modul implementat întâi. E o cascadă cu abținere, artă anterioară.
+- **Scara fixă** T0 → T1 → T3 e modul implementat întâi. E o cascadă cu abținere,
+  artă anterioară.
 - **Modul adaptiv** e a treia valoare a politicii, pe același drum de cod: la T2,
   serverul cere regiunea cu cel mai mare câștig pe octet, unde câștigul e suma
   ponderilor pozitive neevaluate pe care regiunea le face evaluabile, iar costul e
   dimensiunea ei, citită din `headers`, cerută prima. Se construiește doar dacă
-  rămâne timp; comparația cu scara fixă e pre-înregistrată.
+  rămâne timp; comparația cu scara fixă e pre-înregistrată. Alege între regiuni
+  T2, deci cere întâi ca T2 să revină pe scară (§2).
 
 ---
 

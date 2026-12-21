@@ -62,7 +62,7 @@ endpoint-ul de două ori, deci se numără de două ori.
 |---|---|---|
 | Metadate de eveniment de fișier | da | plicul: identificatori, cale, amprentă, măsurători |
 | Metadate de eveniment de ciclu de viață | da | `agent_startup`, `agent_shutdown` — aceeași rețea. `agent_restart` și `agent_monitoring_changed` nu: le creează serverul, din heartbeat, deci n-au traversat rețeaua ca eveniment |
-| Conținut divulgat la T2 | da | regiuni cerute de server |
+| Conținut divulgat la T2 | da | regiuni cerute de server; T2 nu e în scara implicită (`PROTOCOL.md` §2) |
 | Conținut divulgat la T3 | da | fișierul integral |
 | Retransmisii | da | vezi §1.3 |
 | Canalul de control (heartbeat) | separat | vezi §1.4 |
@@ -298,7 +298,9 @@ excepție: **o confirmare primită pe conținut, în tot parcul**, de la alt age
 decât primul, când verdictul vine doar din T1 sau T2 (`PROTOCOL.md` §5.2, §5.8).
 Confirmarea poartă dovada treptei care a decis: un vector T1 identic, iar la un
 verdict T2 și amprentele regiunilor (precizat pe 13 decembrie 2026). Orice altă
-cerere pentru un conținut deja decis infirmă afirmația.
+cerere pentru un conținut deja decis infirmă afirmația. În scara implicită, din
+care T2 a ieșit pe 21 decembrie 2026 (`PROTOCOL.md` §2), se confirmă doar
+verdictele T1.
 
 - **Unde se judecă.** La punctul declarat din `PROTOCOL.md` §4.3, `α = 1` cu
   banda `t0-min-1`, pe brațul rece, ca la criteriile 1 și 5; brațul semiînzestrat
@@ -421,6 +423,9 @@ dispar din raport: intră în golul de atribuire de la §2.1.
 
 Se raportează chiar și când o singură treaptă există. Un tabel în care `T0`
 închide 100% e o observație corectă despre stadiul de atunci, nu un rând gol.
+
+`T2` nu e în scara implicită (`PROTOCOL.md` §2), deci lipsa ei din tabel nu e un
+gol de măsurare. Valoarea rămâne în vocabularul contractului de fir.
 
 ### 3.5 Dispoziția de la T0
 

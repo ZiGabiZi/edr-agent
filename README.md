@@ -25,7 +25,7 @@ Lucrare de licență.
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată |
 | T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/) e implementat și testat; cererea de la server nu există încă |
-| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | proiectată |
+| T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta verificată de server | verdictul complet | proiectată |
 
 Regulile complete, inclusiv motorul de analiză, mașina de stări pe amprentă și
@@ -452,12 +452,14 @@ cunoscută:
 vectorul îl calculează deja `pdp/`. Oracolul, adică verdictul motorului pe
 fișierul întreg pentru fiecare conținut din corpus, e calculat și publicat în
 [edr-server](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/oracol-1-rezultate.md).
-Rămân, în ordine:
+Testul offline după criteriul din `PROTOCOL.md` §2.4 a păstrat T1 pe scară și a
+scos T2. O [comparație](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/yara-agent-1-rezultate.md)
+a măsurat și varianta în care agentul ar rula regulile YARA; ele rămân pe server,
+ca un `nedetectat` să fie verificat, nu crezut. Rămân, în ordine:
 
-1. testul offline că T1 și T2 închid destule fișiere cât să merite, după
-   criteriul din `PROTOCOL.md` §2.4;
-2. agentul care calculează vectorul la cerere și canalul prin care serverul îl
-   cere, într-o versiune nouă a contractului de fir.
+1. agentul care calculează vectorul la cerere și canalul prin care serverul îl
+   cere, într-o versiune nouă a contractului de fir;
+2. trimiterea fișierului întreg la T3, când T1 nu poate decide.
 
 Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere
 nimic, iar canalul există doar ca formă: `collect_file_path` în directiva de
