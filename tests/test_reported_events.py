@@ -35,6 +35,7 @@ from services.reported_events import (
     ACCEPTED,
     PENDING,
     REJECTED,
+    ReportedEvent,
     reported_event_from_payload,
 )
 from services.transport import (
@@ -322,6 +323,126 @@ class DispatchMarkTests(_ReportedTestCase):
         self.assertEqual(spool.pending_count(), 2)
 
 
+class WhatTheServerMayRequestTests(_ReportedTestCase):
+    def _finish(self, spool: EventSpool, row_id: int, state: str) -> None:
+        if state == ACCEPTED:
+            spool.mark_sent(row_id)
+        elif state == REJECTED:
+            spool.mark_rejected(row_id)
+        elif state == ABANDONED:
+            spool._remove_event(row_id, spool._reported.mark_abandoned)
+
+    def test_every_state_with_and_without_the_mark(self) -> None:
+        allowed = {
+            (PENDING, False): False,
+            (PENDING, True): True,
+            (ACCEPTED, False): True,
+            (ACCEPTED, True): True,
+            (REJECTED, False): False,
+            (REJECTED, True): False,
+            (ABANDONED, False): False,
+            (ABANDONED, True): True,
+        }
+        spool = self.open_spool()
+        for (state, marked), expected in allowed.items():
+            with self.subTest(state=state, marked=marked):
+                event = self.add(spool)
+                row_id = self.row_id(event)
+                if marked:
+                    spool.mark_dispatch_started(row_id)
+                self._finish(spool, row_id, state)
+
+                self.assertEqual(self.state(event), state)
+                found = spool.find_reported(event["client_event_id"], event["sha256"])
+                self.assertEqual(found is not None, expected)
+
+    def test_the_answer_describes_the_requested_event(self) -> None:
+        """Același conținut, raportat din două locuri: fiecare id cu calea lui."""
+        spool = self.open_spool()
+        events = [
+            self.add(spool, file_path="C:\\zona\\unu.exe"),
+            self.add(spool, file_path="C:\\zona\\doi.exe"),
+        ]
+        for event in events:
+            spool.mark_sent(self.row_id(event))
+        spool = self.reopen()
+
+        for event in events:
+            self.assertEqual(
+                spool.find_reported(event["client_event_id"], _SHA),
+                ReportedEvent(event["client_event_id"], event["file_path"], _SHA, 1234),
+            )
+
+    def test_the_id_and_the_hash_must_belong_together(self) -> None:
+        spool = self.open_spool()
+        first, second = self.add(spool), self.add(spool, sha256=_OTHER_SHA)
+        for event in (first, second):
+            spool.mark_sent(self.row_id(event))
+        first_id = first["client_event_id"]
+
+        wrong = {
+            "amprenta altui eveniment": (first_id, _OTHER_SHA),
+            "amprentă neraportată": (first_id, "c" * 64),
+            "amprentă cu majuscule": (first_id, _SHA.upper()),
+            "amprentă scurtată": (first_id, _SHA[:-1]),
+            "amprentă cu spațiu": (first_id, _SHA + " "),
+            "id necunoscut": (str(uuid4()), _SHA),
+            "id cu spațiu": (first_id + " ", _SHA),
+            "id ca tipar SQL": ("%", _SHA),
+            "id gol": ("", _SHA),
+            "amprentă goală": (first_id, ""),
+        }
+        for name, (client_event_id, sha256) in wrong.items():
+            with self.subTest(name):
+                self.assertIsNone(spool.find_reported(client_event_id, sha256))
+
+    def test_values_that_are_not_text_are_refused(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        spool.mark_sent(self.row_id(event))
+        event_id = event["client_event_id"]
+
+        for wrong in (None, 7, 2**70, 1.5, True, b"a" * 64, [_SHA], {}, "\ud800"):
+            with self.subTest(wrong=repr(wrong)):
+                self.assertIsNone(spool.find_reported(wrong, _SHA))
+                self.assertIsNone(spool.find_reported(event_id, wrong))
+
+    def test_a_late_answer_changes_the_rule(self) -> None:
+        spool = self.open_spool(max_events=1)
+        for finish, expected in (("mark_sent", True), ("mark_rejected", False)):
+            with self.subTest(finish):
+                event = self.add(spool)
+                row_id = self.row_id(event)
+                spool.mark_dispatch_started(row_id)
+                self.add(spool)
+                self.assertEqual(self.state(event), ABANDONED)
+
+                getattr(spool, finish)(row_id)
+                found = spool.find_reported(event["client_event_id"], _SHA)
+                self.assertEqual(found is not None, expected)
+
+    def test_a_request_changes_nothing(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        spool.mark_dispatch_started(self.row_id(event))
+        before = self.query("SELECT * FROM reported_events")
+        writes = spool._connection.total_changes
+        spool.find_reported(event["client_event_id"], _SHA)
+        spool.find_reported(str(uuid4()), _SHA)
+
+        self.assertEqual(spool._connection.total_changes, writes)
+        self.assertFalse(spool._connection.in_transaction)
+        self.assertEqual(self.query("SELECT * FROM reported_events"), before)
+
+    def test_a_database_error_is_not_a_refusal(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        spool.close()
+
+        with self.assertRaises(EventSpoolError):
+            spool.find_reported(event["client_event_id"], _SHA)
+
+
 class EvictedAndCorruptedEventsTests(_ReportedTestCase):
     def test_an_evicted_event_is_abandoned(self) -> None:
         spool = self.open_spool(max_events=1)
@@ -497,8 +618,10 @@ class ConcurrentUseTests(_ReportedTestCase):
             handled = 0
             try:
                 while not finished_producing.is_set() or spool.pending_count():
-                    for row_id, _payload in spool.peek_batch(5):
+                    for row_id, payload in spool.peek_batch(5):
                         spool.mark_dispatch_started(row_id)
+                        if not spool.find_reported(payload["client_event_id"], _SHA):
+                            raise AssertionError("evenimentul marcat a fost refuzat")
                         handled += 1
                         if handled % 7 == 0:
                             spool.mark_rejected(row_id)

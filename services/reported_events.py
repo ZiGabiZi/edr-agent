@@ -22,6 +22,11 @@ Soluția:
     unul care n-a plecat niciodată. Marcajul nu dovedește că serverul a primit
     ceva, ci doar că trimiterea a început.
 
+Ce poate cere serverul:
+    Evenimentele `accepted`, plus cele `pending` și `abandoned` care au marcajul.
+    Cererea trebuie să numească exact perechea `client_event_id` și amprentă.
+    Orice altceva se refuză, deci și o stare necunoscută.
+
 Cine ține tranzacția:
     EventSpool. Metodele de aici primesc conexiunea, nu fac commit și cer ca
     lacătul cozii să fie deținut. Așa, evenimentul și rândul lui se scriu sau
@@ -210,3 +215,34 @@ class ReportedEvents:
             "WHERE spool_id = ? AND state = ?",
             (ABANDONED, now, spool_id, PENDING),
         )
+
+    def find(
+        self, connection: sqlite3.Connection, client_event_id: Any, sha256: Any
+    ) -> Optional[ReportedEvent]:
+        """Evenimentul, dacă serverul poate cere dovezi despre el; altfel None."""
+        # Valorile vin din cererea serverului. Un UUID și o amprentă sunt mereu
+        # ASCII; un alt tip sau un surogat UTF-16 ar ridica în sqlite3 erori
+        # care nu sunt sqlite3.Error.
+        for value in (client_event_id, sha256):
+            if not isinstance(value, str) or not value.isascii():
+                return None
+
+        row = connection.execute(
+            "SELECT file_path, sha256, file_size, state, dispatch_started_at "
+            "FROM reported_events WHERE client_event_id = ?",
+            (client_event_id,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        file_path, reported_sha256, file_size, state, dispatch_started_at = row
+        if reported_sha256 != sha256:
+            return None
+
+        may_be_on_server = state == ACCEPTED or (
+            state in (PENDING, ABANDONED) and dispatch_started_at is not None
+        )
+        if not may_be_on_server:
+            return None
+
+        return ReportedEvent(client_event_id, file_path, reported_sha256, file_size)

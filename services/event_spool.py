@@ -57,7 +57,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from services.reported_events import ReportedEvents
+from services.reported_events import ReportedEvent, ReportedEvents
 
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
@@ -324,6 +324,20 @@ class EventSpool:
             except sqlite3.Error as error:
                 raise EventSpoolError(f"Could not count spooled events: {error}") from error
         return count
+
+    def find_reported(self, client_event_id: Any, sha256: Any) -> Optional[ReportedEvent]:
+        """
+        Fișierul despre care serverul poate cere dovezi, sau None.
+
+        None acoperă toate refuzurile: eveniment necunoscut, altă amprentă,
+        respins de server sau netrimis încă. Nu spune nimic despre fișierul de
+        pe disc, care poate lipsi sau se poate fi schimbat între timp.
+        """
+        with self._lock:
+            try:
+                return self._reported.find(self._connection, client_event_id, sha256)
+            except sqlite3.Error as error:
+                raise EventSpoolError(f"Could not read reported files: {error}") from error
 
     def close(self) -> None:
         """Închide conexiunea la baza de date a cozii."""
