@@ -1,0 +1,197 @@
+"""
+Tabela fișierelor raportate: ce poate cere serverul înapoi de la agent.
+========================================================================
+
+Problema rezolvată:
+    Serverul poate cere mai multe dovezi despre un fișier numai prin
+    `client_event_id` și amprentă; calea nu apare niciodată în cerere
+    (contracts/PROTOCOL.md §6.2). Coada nu îl poate ajuta pe agent să
+    găsească fișierul, fiindcă șterge evenimentul imediat ce e confirmat.
+
+Soluția:
+    Un rând pentru fiecare eveniment cu amprentă, în aceeași bază cu coada.
+    Rândul rămâne după ce evenimentul a plecat și spune ce s-a ales de el:
+
+        pending    e în coadă, fără răspuns definitiv
+        accepted   serverul a răspuns cu 2xx
+        rejected   serverul l-a respins definitiv
+        abandoned  agentul a renunțat la el (coada plină, mesaj corupt)
+
+Cine ține tranzacția:
+    EventSpool. Metodele de aici primesc conexiunea, nu fac commit și cer ca
+    lacătul cozii să fie deținut. Așa, evenimentul și rândul lui se scriu sau
+    se anulează împreună.
+
+Limită:
+    Rândurile nu se șterg încă, deci tabela crește cu fiecare fișier raportat.
+"""
+
+import logging
+import re
+import sqlite3
+from typing import Any, NamedTuple, Optional
+
+
+PENDING = "pending"
+ACCEPTED = "accepted"
+REJECTED = "rejected"
+ABANDONED = "abandoned"
+
+# Cel mai mare întreg pe care îl ține SQLite. Peste el, sqlite3 ridică
+# OverflowError, care nu e o sqlite3.Error și ar scăpa de rollback.
+_MAX_SQLITE_INTEGER = 2**63 - 1
+
+_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+_SCHEMA = (
+    f"""
+    CREATE TABLE IF NOT EXISTS reported_events (
+        client_event_id     TEXT    PRIMARY KEY NOT NULL,
+        spool_id            INTEGER NOT NULL,
+        file_path           TEXT    NOT NULL,
+        sha256              TEXT    NOT NULL,
+        file_size           INTEGER NOT NULL,
+        state               TEXT    NOT NULL
+            CHECK (state IN ('{PENDING}', '{ACCEPTED}', '{REJECTED}', '{ABANDONED}')),
+        state_changed_at    REAL    NOT NULL,
+        -- Momentul primei trimiteri; NULL cât timp nu a început.
+        dispatch_started_at REAL
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS reported_events_by_spool_id
+        ON reported_events (spool_id)
+    """,
+)
+
+
+class ReportedEvent(NamedTuple):
+    """Ce îi trebuie agentului ca să recitească un fișier raportat."""
+
+    client_event_id: str
+    file_path: str
+    sha256: str
+    file_size: int
+
+
+def reported_event_from_payload(payload: Any) -> Optional[ReportedEvent]:
+    """
+    Rândul pentru un eveniment, sau None dacă evenimentul nu poate avea unul.
+
+    ValueError înseamnă un eveniment cu amprentă din care lipsește altceva.
+    build_file_event_payload() nu produce așa ceva, dar coada primește orice
+    dicționar, iar un rând greșit ar trimite agentul la alt fișier.
+    """
+    if not isinstance(payload, dict) or payload.get("sha256") is None:
+        return None
+
+    client_event_id = payload.get("client_event_id")
+    file_path = payload.get("file_path")
+    sha256 = payload["sha256"]
+    file_size = payload.get("file_size")
+
+    if not isinstance(client_event_id, str) or not client_event_id:
+        raise ValueError("client_event_id is missing or not a string")
+    if not isinstance(file_path, str) or not file_path:
+        raise ValueError("file_path is missing or not a string")
+    if not isinstance(sha256, str) or not _SHA256_PATTERN.fullmatch(sha256):
+        raise ValueError("sha256 is not 64 lowercase hex digits")
+    # bool e subclasă de int, deci True ar trece drept mărimea 1.
+    if isinstance(file_size, bool) or not isinstance(file_size, int):
+        raise ValueError("file_size is missing or not an integer")
+    if not 0 <= file_size <= _MAX_SQLITE_INTEGER:
+        raise ValueError("file_size is out of range")
+
+    # Windows permite în nume jumătăți de pereche UTF-16, pe care SQLite nu le
+    # poate scrie. UnicodeEncodeError e un ValueError, deci iese pe aceeași cale.
+    client_event_id.encode("utf-8")
+    file_path.encode("utf-8")
+
+    return ReportedEvent(client_event_id, file_path, sha256, file_size)
+
+
+class ReportedEvents:
+    """Operațiile pe tabelă. Tranzacția și lacătul sunt ale apelantului."""
+
+    def __init__(self, logger: logging.Logger):
+        self.logger = logger
+
+    def create_schema(self, connection: sqlite3.Connection) -> None:
+        for statement in _SCHEMA:
+            connection.execute(statement)
+
+    def add(
+        self,
+        connection: sqlite3.Connection,
+        spool_id: int,
+        payload: Any,
+        now: float,
+    ) -> None:
+        """
+        Adaugă rândul unui eveniment din coadă.
+
+        Un rând care nu se poate scrie nu oprește evenimentul: detecția
+        contează mai mult decât posibilitatea de a cere dovezi mai târziu.
+        """
+        try:
+            event = reported_event_from_payload(payload)
+        except ValueError as error:
+            self.logger.warning(
+                "Spooled event id=%d has a hash but cannot be disclosed later: %s.",
+                spool_id,
+                error,
+            )
+            return
+
+        if event is None:
+            return
+
+        connection.execute(
+            "INSERT INTO reported_events (client_event_id, spool_id, file_path, "
+            "sha256, file_size, state, state_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (client_event_id) DO NOTHING",
+            (
+                event.client_event_id,
+                spool_id,
+                event.file_path,
+                event.sha256,
+                event.file_size,
+                PENDING,
+                now,
+            ),
+        )
+        (added,) = connection.execute("SELECT changes()").fetchone()
+        if not added:
+            self.logger.warning(
+                "Spooled event id=%d reuses client_event_id %s; the first event keeps "
+                "its record.",
+                spool_id,
+                event.client_event_id,
+            )
+
+    def mark_accepted(
+        self, connection: sqlite3.Connection, spool_id: int, now: float
+    ) -> None:
+        """Un 2xx câștigă și dacă evenimentul fusese deja scos din coada plină."""
+        connection.execute(
+            "UPDATE reported_events SET state = ?, state_changed_at = ? WHERE spool_id = ?",
+            (ACCEPTED, now, spool_id),
+        )
+
+    def mark_rejected(
+        self, connection: sqlite3.Connection, spool_id: int, now: float
+    ) -> None:
+        connection.execute(
+            "UPDATE reported_events SET state = ?, state_changed_at = ? "
+            "WHERE spool_id = ? AND state != ?",
+            (REJECTED, now, spool_id, ACCEPTED),
+        )
+
+    def mark_abandoned(
+        self, connection: sqlite3.Connection, spool_id: int, now: float
+    ) -> None:
+        connection.execute(
+            "UPDATE reported_events SET state = ?, state_changed_at = ? "
+            "WHERE spool_id = ? AND state = ?",
+            (ABANDONED, now, spool_id, PENDING),
+        )

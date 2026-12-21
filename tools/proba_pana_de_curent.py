@@ -35,12 +35,15 @@ import logging
 import os
 import shutil
 import sqlite3
+import sys
 import uuid
 from pathlib import Path
 
 import apsw
 
 AGENT_DIR = Path(__file__).resolve().parent.parent
+# Coada importă services.reported_events, iar scriptul pornește din tools/.
+sys.path.insert(0, str(AGENT_DIR))
 
 # Un eveniment real din rularea r2, fără câmpurile adăugate de server (554 B).
 TEMPLATE = {

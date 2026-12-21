@@ -89,6 +89,7 @@ class FakeSpool:
             enumerate(payloads, start=1)
         )
         self.marked_sent: List[int] = []
+        self.marked_rejected: List[int] = []
         self.recorded_attempts: List[int] = []
 
     def peek_batch(self, limit: int) -> List[Tuple[int, Dict[str, Any]]]:
@@ -97,11 +98,14 @@ class FakeSpool:
     def mark_sent(self, row_id: int) -> None:
         self.marked_sent.append(row_id)
 
+    def mark_rejected(self, row_id: int) -> None:
+        self.marked_rejected.append(row_id)
+
     def record_attempt(self, row_id: int) -> None:
         self.recorded_attempts.append(row_id)
 
     def pending_count(self) -> int:
-        return len(self._rows) - len(self.marked_sent)
+        return len(self._rows) - len(self.marked_sent) - len(self.marked_rejected)
 
 
 class FakeClock:
@@ -345,7 +349,8 @@ class DispatcherQueueTests(unittest.TestCase):
         with patch("services.event_dispatcher.send_event", refuse):
             dispatcher._dispatch_batch()
 
-        self.assertEqual(spool.marked_sent, [1])
+        self.assertEqual(spool.marked_rejected, [1])
+        self.assertEqual(spool.marked_sent, [])
 
     def test_a_rejected_payload_that_could_not_be_deleted_is_not_announced(self) -> None:
         """
@@ -354,7 +359,7 @@ class DispatcherQueueTests(unittest.TestCase):
         """
 
         class SpoolThatCannotDelete(FakeSpool):
-            def mark_sent(self, row_id: int) -> None:
+            def mark_rejected(self, row_id: int) -> None:
                 raise EventSpoolError(f"Could not delete spooled event {row_id}")
 
         spool = SpoolThatCannotDelete([{"event_type": "file_created"}])

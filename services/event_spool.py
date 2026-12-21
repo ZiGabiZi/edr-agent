@@ -44,14 +44,20 @@ Alegeri de implementare:
       ridica EventSpoolError. sqlite3 deschide singur o tranzacție la prima
       modificare, iar conexiunea e partajată: fără rollback, ce reușise
       înaintea erorii ar fi confirmat de următorul commit, de pe orice thread.
+    - Aceeași bază ține și fișierele raportate (services/reported_events.py),
+      din care agentul răspunde când serverul cere mai multe dovezi. Fiecare
+      schimbare a cozii și starea rândului ei intră în aceeași tranzacție.
 """
 
 import json
 import logging
 import sqlite3
 import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from services.reported_events import ReportedEvents
 
 
 _BASE_DIR = Path(__file__).resolve().parent.parent
@@ -70,7 +76,8 @@ class EventSpool:
 
     Garanții:
       - enqueue() nu atinge rețeaua, deci nu eșuează din cauza serverului.
-      - Un eveniment este șters DOAR după confirmarea trimiterii (mark_sent).
+      - Un eveniment este șters DOAR după un răspuns definitiv al serverului
+        (mark_sent, mark_rejected), dacă nu e scos din coada plină.
       - Coada este plafonată la max_events; la depășire se elimină cele mai
         vechi intrări, iar eliminarea este logată ca warning.
     """
@@ -89,11 +96,14 @@ class EventSpool:
         db_path: Path = DEFAULT_SPOOL_PATH,
         max_events: int = DEFAULT_MAX_SPOOLED_EVENTS,
         logger: Optional[logging.Logger] = None,
+        clock: Callable[[], float] = time.time,
     ):
         self.db_path = Path(db_path)
         self.max_events = max_events
         self.logger = logger or logging.getLogger(__name__)
         self._lock = threading.Lock()
+        self._clock = clock
+        self._reported = ReportedEvents(self.logger)
 
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +114,7 @@ class EventSpool:
             self._connection.execute("PRAGMA journal_mode=WAL")
             self._connection.execute("PRAGMA synchronous=FULL")
             self._connection.execute(self._SCHEMA)
+            self._reported.create_schema(self._connection)
             self._connection.commit()
         except sqlite3.Error as error:
             raise EventSpoolError(
@@ -116,16 +127,24 @@ class EventSpool:
 
         Apelabilă de pe orice thread — inclusiv thread-ul observer-ului
         watchdog, deoarece nu implică I/O de rețea.
+
+        Un eveniment cu amprentă primește și un rând în tabela fișierelor
+        raportate, în aceeași tranzacție.
         """
         serialized_payload = json.dumps(event_payload, ensure_ascii=False)
 
         with self._lock:
+            now = self._clock()
             try:
                 self._connection.execute(
                     "INSERT INTO event_spool (payload) VALUES (?)",
                     (serialized_payload,),
                 )
-                dropped = self._evict_oldest_if_full_locked()
+                (row_id,) = self._connection.execute(
+                    "SELECT last_insert_rowid()"
+                ).fetchone()
+                self._reported.add(self._connection, row_id, event_payload, now)
+                dropped = self._evict_oldest_if_full_locked(now)
                 self._connection.commit()
             except sqlite3.Error as error:
                 self._rollback_quietly_locked()
@@ -161,7 +180,7 @@ class EventSpool:
         except sqlite3.Error as rollback_error:
             self.logger.error("Event spool rollback failed: %s", rollback_error)
 
-    def _evict_oldest_if_full_locked(self) -> int:
+    def _evict_oldest_if_full_locked(self, now: float) -> int:
         """
         Elimină cele mai vechi evenimente dacă s-a depășit plafonul cozii.
 
@@ -178,11 +197,14 @@ class EventSpool:
 
         overflow = count - self.max_events
         if overflow > 0:
-            self._connection.execute(
-                "DELETE FROM event_spool WHERE id IN "
-                "(SELECT id FROM event_spool ORDER BY id LIMIT ?)",
-                (overflow,),
-            )
+            oldest = self._connection.execute(
+                "SELECT id FROM event_spool ORDER BY id LIMIT ?", (overflow,)
+            ).fetchall()
+            for (row_id,) in oldest:
+                self._connection.execute(
+                    "DELETE FROM event_spool WHERE id = ?", (row_id,)
+                )
+                self._reported.mark_abandoned(self._connection, row_id, now)
             return overflow
         return 0
 
@@ -214,9 +236,9 @@ class EventSpool:
                 corrupted_row_ids.append(row_id)
 
         for row_id in corrupted_row_ids:
-            # Mesajul vine după ștergere: dacă mark_sent eșuează, rândul rămâne
+            # Mesajul vine după ștergere: dacă ea eșuează, rândul rămâne
             # în coadă și jurnalul nu trebuie să spună că a dispărut.
-            self.mark_sent(row_id)
+            self._remove_event(row_id, self._reported.mark_abandoned)
             self.logger.error(
                 "Dropped corrupted spooled event (id=%d): payload is not valid JSON.",
                 row_id,
@@ -225,12 +247,30 @@ class EventSpool:
         return batch
 
     def mark_sent(self, row_id: int) -> None:
-        """Șterge definitiv un eveniment confirmat ca trimis (sau abandonat explicit)."""
+        """Șterge din coadă un eveniment pe care serverul l-a acceptat (2xx)."""
+        self._remove_event(row_id, self._reported.mark_accepted)
+
+    def mark_rejected(self, row_id: int) -> None:
+        """Șterge din coadă un eveniment pe care serverul l-a respins definitiv."""
+        self._remove_event(row_id, self._reported.mark_rejected)
+
+    def _remove_event(
+        self,
+        row_id: int,
+        mark_state: Callable[[sqlite3.Connection, int, float], None],
+    ) -> None:
+        """
+        Șterge evenimentul și îi scrie starea finală, în aceeași tranzacție.
+
+        Starea se scrie și dacă evenimentul nu mai e în coadă: cât dispatcher-ul
+        îl trimite din memorie, o coadă plină îl poate scoate de pe disc.
+        """
         with self._lock:
             try:
                 self._connection.execute(
                     "DELETE FROM event_spool WHERE id = ?", (row_id,)
                 )
+                mark_state(self._connection, row_id, self._clock())
                 self._connection.commit()
             except sqlite3.Error as error:
                 self._rollback_quietly_locked()
