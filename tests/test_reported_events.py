@@ -35,6 +35,7 @@ from services.reported_events import (
     ACCEPTED,
     PENDING,
     REJECTED,
+    RETENTION_SECONDS,
     ReportedEvent,
     reported_event_from_payload,
 )
@@ -563,6 +564,119 @@ class FailedWritesLeaveBothTablesAloneTests(_ReportedTestCase):
                 self.assertEqual(self.state(event), PENDING)
                 self.assertIsNone(self.started_at(event))
                 self.assertEqual(spool.pending_count(), before)
+
+
+class RetentionTests(_ReportedTestCase):
+    def _finished(self, spool: EventSpool, finish: str = "mark_sent") -> Dict[str, Any]:
+        event = self.add(spool)
+        spool.mark_dispatch_started(self.row_id(event))
+        if finish == "abandon":
+            spool._remove_event(self.row_id(event), spool._reported.mark_abandoned)
+        else:
+            getattr(spool, finish)(self.row_id(event))
+        return event
+
+    def _can_request(self, spool: EventSpool, event: Dict[str, Any]) -> bool:
+        return spool.find_reported(event["client_event_id"], _SHA) is not None
+
+    def test_seven_days(self) -> None:
+        self.assertEqual(RETENTION_SECONDS, 604_800)
+
+    def test_a_request_is_refused_after_seven_days_even_if_the_row_remains(self) -> None:
+        spool = self.open_spool()
+        events = [self._finished(spool), self._finished(spool, "abandon")]
+
+        self.now += RETENTION_SECONDS
+        self.assertEqual([self._can_request(spool, e) for e in events], [True, True])
+        self.now += 1
+        self.assertEqual([self._can_request(spool, e) for e in events], [False, False])
+        self.assertEqual([self.state(e) for e in events], [ACCEPTED, ABANDONED])
+
+    def test_the_time_runs_from_the_final_state(self) -> None:
+        """Un eveniment care a stat mult în coadă nu expiră când e acceptat."""
+        spool = self.open_spool()
+        event = self.add(spool)
+        self.now += 3 * RETENTION_SECONDS
+        spool.mark_sent(self.row_id(event))
+        self.now += RETENTION_SECONDS
+        self.add(spool)
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertTrue(self._can_request(spool, event))
+
+    def test_adding_an_event_removes_expired_rows_in_every_final_state(self) -> None:
+        spool = self.open_spool()
+        expired = [self._finished(spool, f) for f in ("mark_sent", "mark_rejected", "abandon")]
+        self.now += 1
+        recent = self._finished(spool)
+        self.now += RETENTION_SECONDS
+        added = self.add(spool)
+
+        self.assertEqual([self.state(e) for e in expired], [None, None, None])
+        self.assertEqual(self.state(recent), ACCEPTED)
+        self.assertEqual(self.state(added), PENDING)
+
+    def test_a_pending_row_never_expires(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        spool.mark_dispatch_started(self.row_id(event))
+        self.now += 100 * RETENTION_SECONDS
+        self.add(spool)
+        spool = self.reopen()
+
+        self.assertEqual(self.state(event), PENDING)
+        self.assertTrue(self._can_request(spool, event))
+
+    def test_starting_removes_all_expired_rows(self) -> None:
+        spool = self.open_spool()
+        for _ in range(3):
+            self._finished(spool)
+        self.now += RETENTION_SECONDS + 1
+
+        with patch("services.reported_events._EXPIRED_ROWS_PER_WRITE", 1):
+            self.reopen()
+        self.assertEqual(self.query("SELECT * FROM reported_events"), [])
+
+    def test_one_addition_removes_only_the_oldest_rows(self) -> None:
+        spool = self.open_spool(max_events=1_000)
+        first = self._finished(spool)
+        self.now += 1
+        with closing(sqlite3.connect(str(self.db_path))) as connection:
+            connection.executemany(
+                "INSERT INTO reported_events VALUES (?, ?, 'C:\\a', ?, 1, 'accepted', ?, 1)",
+                ((str(uuid4()), -number, _SHA, self.now) for number in range(1, 151)),
+            )
+            connection.commit()
+        self.now += RETENTION_SECONDS + 1
+
+        for remaining in (51, 0):
+            self.add(spool)
+            self.assertIsNone(self.state(first))
+            self.assertEqual(
+                self.query("SELECT COUNT(*) FROM reported_events WHERE state = 'accepted'"),
+                [(remaining,)],
+            )
+
+    def test_a_failed_addition_brings_the_expired_rows_back(self) -> None:
+        spool = self.open_spool()
+        event = self._finished(spool)
+        self.now += RETENTION_SECONDS + 1
+        spool._connection = _CommitFailsOnce(spool._connection)  # type: ignore[assignment]
+        with self.assertRaises(EventSpoolError):
+            self.add(spool)
+        spool.mark_sent(999_999)
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertEqual(spool.pending_count(), 0)
+
+    def test_a_clock_set_back_does_not_lose_rows(self) -> None:
+        spool = self.open_spool()
+        event = self._finished(spool)
+        self.now -= 100 * RETENTION_SECONDS
+        self.add(spool)
+
+        self.assertEqual(self.state(event), ACCEPTED)
+        self.assertTrue(self._can_request(spool, event))
 
 
 class EventsFoundAtStartupTests(_ReportedTestCase):

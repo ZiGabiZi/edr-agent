@@ -128,7 +128,9 @@ class EventSpool:
         self._connection.execute("PRAGMA synchronous=FULL")
         self._connection.execute(self._SCHEMA)
         self._reported.create_schema(self._connection)
-        self._reported.add_missing(self._connection, self._clock())
+        now = self._clock()
+        self._reported.remove_expired(self._connection, now, limit=-1)
+        self._reported.add_missing(self._connection, now)
         self._connection.commit()
 
     def enqueue(self, event_payload: Dict[str, Any]) -> None:
@@ -154,6 +156,7 @@ class EventSpool:
                     "SELECT last_insert_rowid()"
                 ).fetchone()
                 self._reported.add(self._connection, row_id, event_payload, now)
+                self._reported.remove_expired(self._connection, now)
                 dropped = self._evict_oldest_if_full_locked(now)
                 self._connection.commit()
             except sqlite3.Error as error:
@@ -339,13 +342,15 @@ class EventSpool:
         """
         Fișierul despre care serverul poate cere dovezi, sau None.
 
-        None acoperă toate refuzurile: eveniment necunoscut, altă amprentă,
-        respins de server sau netrimis încă. Nu spune nimic despre fișierul de
-        pe disc, care poate lipsi sau se poate fi schimbat între timp.
+        None acoperă toate refuzurile: eveniment necunoscut sau expirat, altă
+        amprentă, respins de server sau netrimis încă. Nu spune nimic despre
+        fișierul de pe disc, care poate lipsi sau se poate fi schimbat între timp.
         """
         with self._lock:
             try:
-                return self._reported.find(self._connection, client_event_id, sha256)
+                return self._reported.find(
+                    self._connection, client_event_id, sha256, self._clock()
+                )
             except sqlite3.Error as error:
                 raise EventSpoolError(f"Could not read reported files: {error}") from error
 

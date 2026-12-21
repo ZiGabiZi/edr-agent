@@ -27,13 +27,23 @@ Ce poate cere serverul:
     Cererea trebuie să numească exact perechea `client_event_id` și amprentă.
     Orice altceva se refuză, deci și o stare necunoscută.
 
+Cât ține agentul minte:
+    Cel mult 7 zile de la starea finală. Un rând `pending` nu expiră, fiindcă
+    evenimentul lui încă urmează să plece. Rândurile expirate se șterg la
+    pornire și la adăugări, dar regula nu depinde de ștergere: pe o mașină
+    liniștită, un rând expirat poate rămâne pe disc, însă nu se mai poate cere.
+
 Cine ține tranzacția:
     EventSpool. Metodele de aici primesc conexiunea, nu fac commit și cer ca
     lacătul cozii să fie deținut. Așa, evenimentul și rândul lui se scriu sau
     se anulează împreună.
 
-Limită:
-    Rândurile nu se șterg încă, deci tabela crește cu fiecare fișier raportat.
+Limite:
+    - Numărul de rânduri nu are încă plafon: în 7 zile, tabela crește cu fiecare
+      fișier raportat.
+    - Vechimea se măsoară cu ceasul mașinii, fiindcă trebuie să țină și peste o
+      repornire. Un ceas dat înainte expiră rândurile mai devreme, iar unul dat
+      înapoi le ține mai mult.
 """
 
 import json
@@ -47,6 +57,13 @@ PENDING = "pending"
 ACCEPTED = "accepted"
 REJECTED = "rejected"
 ABANDONED = "abandoned"
+
+RETENTION_SECONDS = 7 * 24 * 60 * 60
+
+# Câte rânduri expirate se șterg cel mult la o adăugare. După o pauză lungă pot
+# expira toate odată, iar ștergerea lor într-o singură tranzacție ar ține
+# lacătul cozii cât timp firul de amprentare așteaptă să scrie.
+_EXPIRED_ROWS_PER_WRITE = 100
 
 # Cel mai mare întreg pe care îl ține SQLite. Peste el, sqlite3 ridică
 # OverflowError, care nu e o sqlite3.Error și ar scăpa de rollback.
@@ -72,6 +89,11 @@ _SCHEMA = (
     """
     CREATE UNIQUE INDEX IF NOT EXISTS reported_events_by_spool_id
         ON reported_events (spool_id)
+    """,
+    # Doar rândurile care pot expira, în ordinea în care expiră.
+    f"""
+    CREATE INDEX IF NOT EXISTS reported_events_by_age
+        ON reported_events (state_changed_at) WHERE state != '{PENDING}'
     """,
 )
 
@@ -130,6 +152,20 @@ class ReportedEvents:
     def create_schema(self, connection: sqlite3.Connection) -> None:
         for statement in _SCHEMA:
             connection.execute(statement)
+
+    def remove_expired(
+        self,
+        connection: sqlite3.Connection,
+        now: float,
+        limit: int = _EXPIRED_ROWS_PER_WRITE,
+    ) -> None:
+        """Șterge cele mai vechi rânduri expirate; o limită negativă le ia pe toate."""
+        connection.execute(
+            "DELETE FROM reported_events WHERE rowid IN ("
+            f"SELECT rowid FROM reported_events WHERE state != '{PENDING}' "
+            "AND state_changed_at < ? ORDER BY state_changed_at LIMIT ?)",
+            (now - RETENTION_SECONDS, limit),
+        )
 
     def add_missing(self, connection: sqlite3.Connection, now: float) -> None:
         """
@@ -248,7 +284,11 @@ class ReportedEvents:
         )
 
     def find(
-        self, connection: sqlite3.Connection, client_event_id: Any, sha256: Any
+        self,
+        connection: sqlite3.Connection,
+        client_event_id: Any,
+        sha256: Any,
+        now: float,
     ) -> Optional[ReportedEvent]:
         """Evenimentul, dacă serverul poate cere dovezi despre el; altfel None."""
         # Valorile vin din cererea serverului. Un UUID și o amprentă sunt mereu
@@ -259,19 +299,21 @@ class ReportedEvents:
                 return None
 
         row = connection.execute(
-            "SELECT file_path, sha256, file_size, state, dispatch_started_at "
-            "FROM reported_events WHERE client_event_id = ?",
+            "SELECT file_path, sha256, file_size, state, state_changed_at, "
+            "dispatch_started_at FROM reported_events WHERE client_event_id = ?",
             (client_event_id,),
         ).fetchone()
         if row is None:
             return None
 
-        file_path, reported_sha256, file_size, state, dispatch_started_at = row
+        file_path, reported_sha256, file_size, state, changed_at, started_at = row
         if reported_sha256 != sha256:
+            return None
+        if state != PENDING and changed_at < now - RETENTION_SECONDS:
             return None
 
         may_be_on_server = state == ACCEPTED or (
-            state in (PENDING, ABANDONED) and dispatch_started_at is not None
+            state in (PENDING, ABANDONED) and started_at is not None
         )
         if not may_be_on_server:
             return None
