@@ -17,6 +17,11 @@ Soluția:
         rejected   serverul l-a respins definitiv
         abandoned  agentul a renunțat la el (coada plină, mesaj corupt)
 
+    `dispatch_started_at` se scrie înaintea primei trimiteri. Fără el, un
+    eveniment primit de server, dar cu confirmarea pierdută, ar arăta la fel ca
+    unul care n-a plecat niciodată. Marcajul nu dovedește că serverul a primit
+    ceva, ci doar că trimiterea a început.
+
 Cine ține tranzacția:
     EventSpool. Metodele de aici primesc conexiunea, nu fac commit și cer ca
     lacătul cozii să fie deținut. Așa, evenimentul și rândul lui se scriu sau
@@ -168,6 +173,16 @@ class ReportedEvents:
                 spool_id,
                 event.client_event_id,
             )
+
+    def mark_dispatch_started(
+        self, connection: sqlite3.Connection, spool_id: int, now: float
+    ) -> None:
+        """Scrie marcajul o singură dată: reîncercările îl păstrează pe primul."""
+        connection.execute(
+            "UPDATE reported_events SET dispatch_started_at = ? "
+            "WHERE spool_id = ? AND dispatch_started_at IS NULL",
+            (now, spool_id),
+        )
 
     def mark_accepted(
         self, connection: sqlite3.Connection, spool_id: int, now: float

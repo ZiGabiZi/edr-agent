@@ -119,6 +119,13 @@ class _ReportedTestCase(unittest.TestCase):
         )
         return rows[0][0] if rows else None
 
+    def started_at(self, event: Dict[str, Any]) -> Optional[float]:
+        [(value,)] = self.query(
+            "SELECT dispatch_started_at FROM reported_events WHERE client_event_id = ?",
+            event["client_event_id"],
+        )
+        return value
+
     def add(self, spool: EventSpool, **changes: Any) -> Dict[str, Any]:
         event = _event(**changes)
         spool.enqueue(event)
@@ -255,6 +262,66 @@ class FinalStateTests(_ReportedTestCase):
         self.assertEqual(self.query("SELECT * FROM reported_events"), [])
 
 
+class DispatchMarkTests(_ReportedTestCase):
+    def test_only_the_mark_changes(self) -> None:
+        spool = self.open_spool()
+        event, other = self.add(spool), self.add(spool)
+        created_at = self.now
+        self.now += 60
+        spool.mark_dispatch_started(self.row_id(event))
+
+        self.assertEqual(
+            self.query(
+                "SELECT client_event_id, state, state_changed_at, dispatch_started_at "
+                "FROM reported_events ORDER BY spool_id"
+            ),
+            [
+                (event["client_event_id"], PENDING, created_at, self.now),
+                (other["client_event_id"], PENDING, created_at, None),
+            ],
+        )
+        self.assertEqual(spool.pending_count(), 2)
+
+    def test_a_retry_keeps_the_time_of_the_first_attempt(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        row_id = self.row_id(event)
+        spool.mark_dispatch_started(row_id)
+        first_attempt = self.now
+
+        self.now += 60
+        spool.mark_dispatch_started(row_id)
+        spool = self.reopen()
+        self.now += 60
+        spool.mark_dispatch_started(row_id)
+
+        self.assertEqual(self.started_at(event), first_attempt)
+
+    def test_the_final_state_keeps_the_mark(self) -> None:
+        for finish in ("mark_sent", "mark_rejected"):
+            with self.subTest(finish):
+                spool = self.reopen()
+                event = self.add(spool)
+                spool.mark_dispatch_started(self.row_id(event))
+                marked_at = self.now
+                self.now += 60
+                getattr(spool, finish)(self.row_id(event))
+
+                self.assertEqual(self.started_at(event), marked_at)
+
+    def test_an_event_without_a_row_changes_nothing(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        spool.enqueue({"event_type": "agent_started"})
+        without_row = spool.peek_batch(10)[1][0]
+
+        spool.mark_dispatch_started(without_row)
+        spool.mark_dispatch_started(999_999)
+
+        self.assertIsNone(self.started_at(event))
+        self.assertEqual(spool.pending_count(), 2)
+
+
 class EvictedAndCorruptedEventsTests(_ReportedTestCase):
     def test_an_evicted_event_is_abandoned(self) -> None:
         spool = self.open_spool(max_events=1)
@@ -350,8 +417,8 @@ class FailedWritesLeaveBothTablesAloneTests(_ReportedTestCase):
                 self.assertEqual(len(self.query("SELECT * FROM event_spool")), 1)
                 self.assertEqual(self.state(event), PENDING)
 
-    def test_the_final_states(self) -> None:
-        for operation in ("mark_sent", "mark_rejected"):
+    def test_the_final_states_and_the_mark(self) -> None:
+        for operation in ("mark_sent", "mark_rejected", "mark_dispatch_started"):
             with self.subTest(operation):
                 spool = self.reopen()
                 event = self.add(spool)
@@ -362,6 +429,7 @@ class FailedWritesLeaveBothTablesAloneTests(_ReportedTestCase):
                 self._confirm_leftovers(spool)
 
                 self.assertEqual(self.state(event), PENDING)
+                self.assertIsNone(self.started_at(event))
                 self.assertEqual(spool.pending_count(), before)
 
 
@@ -388,6 +456,14 @@ class KilledProcessTests(_ReportedTestCase):
         )
         self.assertEqual(finished.returncode, 7, finished.stderr)
         return event
+
+    def test_between_the_mark_and_the_answer(self) -> None:
+        event = self._run_and_die("spool.mark_dispatch_started(row_id)")
+        spool = self.open_spool()
+
+        self.assertEqual(spool.pending_count(), 1)
+        self.assertEqual(self.state(event), PENDING)
+        self.assertIsNotNone(self.started_at(event))
 
     def test_before_the_transaction_is_confirmed(self) -> None:
         event = self._run_and_die(
@@ -422,6 +498,7 @@ class ConcurrentUseTests(_ReportedTestCase):
             try:
                 while not finished_producing.is_set() or spool.pending_count():
                     for row_id, _payload in spool.peek_batch(5):
+                        spool.mark_dispatch_started(row_id)
                         handled += 1
                         if handled % 7 == 0:
                             spool.mark_rejected(row_id)
@@ -482,6 +559,78 @@ class DispatcherStatesTests(_ReportedTestCase):
 
                 self._dispatch(spool, send)
                 self.assertEqual(self.state(event), expected)
+
+    def test_the_mark_is_on_disk_before_the_event_leaves(self) -> None:
+        spool = self.open_spool()
+        event = self.add(spool)
+        seen: List[Optional[float]] = []
+
+        def send(server_url, payload, agent_key=None):
+            seen.append(self.started_at(event))
+            return {"status": "ok"}
+
+        self._dispatch(spool, send)
+        self.assertEqual(seen, [self.now])
+
+    def test_only_the_events_that_left_are_marked(self) -> None:
+        """Lotul are trei evenimente, dar serverul cade la primul."""
+        spool = self.open_spool()
+        events = [self.add(spool) for _ in range(3)]
+        sent: List[Any] = []
+
+        def send(server_url, payload, agent_key=None):
+            sent.append(payload["client_event_id"])
+            raise TransportError("timeout")
+
+        self._dispatch(spool, send)
+        self.assertEqual(sent, [events[0]["client_event_id"]])
+        self.assertEqual(
+            [self.started_at(event) for event in events], [self.now, None, None]
+        )
+
+    def test_events_evicted_while_the_batch_is_sent(self) -> None:
+        """
+        Cât pleacă primul, coada plină le scoate pe amândouă. Al doilea pleacă
+        oricum din memorie, deci primește marcajul deși e deja abandonat.
+        """
+        spool = self.open_spool(max_events=2)
+        events = [self.add(spool), self.add(spool)]
+        seen: List[Any] = []
+
+        def send(server_url, payload, agent_key=None):
+            event = events[len(seen)]
+            if not seen:
+                self.add(spool)
+                self.add(spool)
+            seen.append((self.state(event), self.started_at(event)))
+            return {"status": "ok"}
+
+        self._dispatch(spool, send)
+        self.assertEqual(seen, [(ABANDONED, self.now), (ABANDONED, self.now)])
+        self.assertEqual([self.state(event) for event in events], [ACCEPTED, ACCEPTED])
+        self.assertEqual(spool.pending_count(), 2)
+
+    def test_a_mark_that_cannot_be_written_stops_only_its_event(self) -> None:
+        """Un eveniment fără rând nu are ce marca, deci pleacă în continuare."""
+        spool = self.open_spool()
+        spool.enqueue({"event_type": "agent_started"})
+        event = self.add(spool)
+        spool._connection.execute(
+            "CREATE TRIGGER block_mark BEFORE UPDATE ON reported_events "
+            "BEGIN SELECT RAISE(ABORT, 'update blocat'); END"
+        )
+        sent: List[Any] = []
+
+        def send(server_url, payload, agent_key=None):
+            sent.append(payload["event_type"])
+            return {"status": "ok"}
+
+        with self.assertRaises(EventSpoolError):
+            self._dispatch(spool, send)
+
+        self.assertEqual(sent, ["agent_started"])
+        self.assertEqual([payload for _id, payload in spool.peek_batch(10)], [event])
+        self.assertIsNone(self.started_at(event))
 
 
 if __name__ == "__main__":

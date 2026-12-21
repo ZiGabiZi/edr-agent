@@ -278,6 +278,27 @@ class EventSpool:
                     f"Could not delete spooled event {row_id}: {error}"
                 ) from error
 
+    def mark_dispatch_started(self, row_id: int) -> None:
+        """
+        Scrie pe disc că evenimentul urmează să fie trimis prima dată.
+
+        Se apelează înaintea trimiterii. Scris după ea, o cădere între cele două
+        ar lăsa la server un eveniment despre care agentul ar crede că n-a
+        plecat niciodată. La reîncercări și la evenimentele fără amprentă nu
+        schimbă niciun rând.
+        """
+        with self._lock:
+            try:
+                self._reported.mark_dispatch_started(
+                    self._connection, row_id, self._clock()
+                )
+                self._connection.commit()
+            except sqlite3.Error as error:
+                self._rollback_quietly_locked()
+                raise EventSpoolError(
+                    f"Could not mark spooled event {row_id} as being sent: {error}"
+                ) from error
+
     def record_attempt(self, row_id: int) -> None:
         """Incrementează contorul de încercări eșuate al unui eveniment (observabilitate)."""
         with self._lock:

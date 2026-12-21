@@ -5,7 +5,8 @@ Dispatcher de evenimente — consumatorul cozii persistente (store-and-forward).
 Rulează pe un thread dedicat și golește EventSpool către serverul EDR:
 
     1. Citește cele mai vechi evenimente din coadă (peek, fără ștergere).
-    2. Le trimite în ordine prin transport (POST /api/events).
+    2. Pe rând, scrie pe disc că trimiterea unuia începe, apoi îl trimite
+       prin transport (POST /api/events).
     3. Șterge fiecare eveniment DOAR după răspuns de succes (at-least-once).
 
 Politica de erori — cheia întregii corecturi:
@@ -226,6 +227,12 @@ class EventDispatcher(threading.Thread):
         for row_id, event_payload in batch:
             if self.stop_event.is_set():
                 break
+
+            # Aici, nu pentru tot lotul la citire: dacă trimiterea se oprește la
+            # primul eveniment, restul n-au plecat și nu trebuie să pară plecate.
+            # Dacă marcajul nu se poate scrie, evenimentul nu pleacă: eroarea
+            # ajunge la run(), iar el rămâne în coadă.
+            self.spool.mark_dispatch_started(row_id)
 
             try:
                 # try-ul interior nu e un except separat, deliberat: un 2xx cu

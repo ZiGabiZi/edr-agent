@@ -95,6 +95,9 @@ class FakeSpool:
     def peek_batch(self, limit: int) -> List[Tuple[int, Dict[str, Any]]]:
         return self._rows[:limit]
 
+    def mark_dispatch_started(self, row_id: int) -> None:
+        pass
+
     def mark_sent(self, row_id: int) -> None:
         self.marked_sent.append(row_id)
 
