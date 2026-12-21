@@ -4,7 +4,7 @@ Fixture-urile testelor pdp/: unde stau și cum se citesc.
 Fixture-urile sunt construite de tests/pdp_fixtures/build_fixtures.py; niciunul
 nu vine din corpus. Cele mai multe sunt fișiere comise; cele din
 build_fixtures.IN_MEMORY se construiesc aici, la rulare, fără să atingă discul
-(lnk_padded.lnk, pe care Defender îl pune în carantină).
+(lnk_padded.lnk și minified.js, pe care Defender le ia drept malware).
 
 Modulul nu importă pdp/: fiecare test își cheamă direct modulul pe care îl
 verifică, iar testele vectorului întreg stau în test_pdp_extract.py.

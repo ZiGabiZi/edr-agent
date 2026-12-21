@@ -321,8 +321,8 @@ Câteva teste compară contractele și `pdp/` cu clona
 indicată de `EDR_SERVER_PATH`. Fără ea se sar, iar cu `EDR_REQUIRE_PEER_REPO=1`
 (sau în CI) pică. Testele lui `pdp/` folosesc doar fișiere mici construite de
 `tests/pdp_fixtures/build_fixtures.py`, niciunul din malware real. Scurtătura
-cu argumente umplute se construiește în memorie, pentru că Defender o pune în
-carantină.
+cu argumente umplute și scriptul minificat se construiesc în memorie, pentru că
+Defender le ia drept malware.
 
 ### Ce stă pe disc
 

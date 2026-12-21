@@ -12,10 +12,16 @@ Rularea din nou produce aceiași octeți, cu o excepție: msi-ul, pe care Window
 Installer îl scrie cu un identificator de revizie aleator.
 
 Fixture-urile din IN_MEMORY nu se scriu pe disc: testele le construiesc la
-rulare (tests/pdp_support.py). lnk_padded.lnk e acolo pentru că Microsoft
-Defender l-a pus în carantină pe 2 decembrie 2026 ca Trojan:Win32/WinLNK.Q!MTB:
-umplutura cu caractere albe din argumente e chiar tehnica din CVE-2025-9491 pe
-care o descrie. Octeții sunt aceiași; doar nu mai există un fișier de șters.
+rulare (tests/pdp_support.py). Sunt cele pe care Microsoft Defender le-a luat
+drept malware, deși nu fac nimic:
+
+- lnk_padded.lnk, pe 2 decembrie 2026, ca Trojan:Win32/WinLNK.Q!MTB: umplutura
+  cu caractere albe din argumente e chiar tehnica din CVE-2025-9491 pe care o
+  descrie;
+- minified.js, pe 21 decembrie 2026, ca Trojan:Script/ObfusScript.A!ml: imită un
+  script minificat, cu eval, atob și fromCharCode.
+
+Octeții sunt aceiași; doar nu mai există un fișier de șters.
 
 Trei pași, fiecare cu interpretorul lui:
 
@@ -548,6 +554,7 @@ def fixtures() -> dict:
 # Construite în memorie, niciodată scrise pe disc (vezi docstring-ul modulului).
 IN_MEMORY = {
     "lnk_padded.lnk": lnk_padded,
+    "minified.js": MINIFIED_JS.encode,
 }
 
 
