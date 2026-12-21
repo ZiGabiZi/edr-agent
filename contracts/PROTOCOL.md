@@ -510,7 +510,7 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | `cerut_Tk` | o cerere pentru treapta `k` e în zbor |
 | `notat_Tk` | dovada treptei `k` a sosit și intervalul e recalculat |
 | `inchis` | verdict, cu treapta la care s-a obținut |
-| `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`, `refused_unknown`, `refused_policy`) |
+| `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`, `content_unreadable`, `refused_unknown`, `refused_policy`, `unsupported`, `agent_error`) |
 | `nedecis_tehnic` | niciun agent nu mai poate da dovada și niciunul n-a refuzat-o din politică; sau dovada e întreagă, la T3, dar scanarea a eșuat (`analysis_failed`, §3.2) |
 | `nedecis_sub_politica` | intervalul traversează încă pragul și treapta următoare e oprită de politică: de plafonul serverului sau de cel al agenților care o puteau da |
 
@@ -571,7 +571,7 @@ legitim.
   agentul care a dat dovada.
 - **Se compară numai dovezi comparabile:** aceeași clasă de extensie (§3.7) și
   aceeași versiune a extractorului `pdp`, pe care agentul o trimite lângă vector
-  (§6.3). La un verdict T2, și aceeași listă de regiuni, cerută după nume, și
+  (§6.3.1). La un verdict T2, și aceeași listă de regiuni, cerută după nume, și
   același plafon pe cerere (§2.3); altfel doi agenți cinstiți pot da amprente
   diferite. O diferență între versiuni nu spune nimic despre agent; serverul
   întreabă alt agent.
@@ -731,9 +731,34 @@ cunoaște `disclosure_requests` îl ignoră.
 
 ### 6.2 Ce ține minte agentul
 
-O tabelă în baza spool-ului: `client_event_id` → cale și amprentă, cu retenție
-mărginită (de exemplu 7 zile). Din ea agentul rezolvă cererea. **Calea nu apare
-niciodată în cerere.**
+O tabelă în baza spool-ului: `client_event_id` → cale, amprentă, mărime și starea
+evenimentului. Din ea agentul rezolvă cererea. **Calea nu apare niciodată în
+cerere.**
+
+Precizat pe 21 decembrie 2026, înaintea codului:
+
+- **Doar evenimentele cu amprentă** au un rând. El se scrie în aceeași tranzacție
+  cu evenimentul din coadă, iar starea se schimbă în aceeași tranzacție cu
+  ștergerea lui.
+- **Marcajul de trimitere** se scrie pe disc înaintea primei încercări de a trimite
+  evenimentul.
+
+| Starea | Când | Cererea e acceptată |
+|---|---|---|
+| `pending` | evenimentul e în coadă, fără răspuns definitiv | doar dacă are marcajul |
+| `accepted` | serverul a răspuns cu 2xx | da |
+| `rejected` | serverul l-a respins definitiv | nu |
+| `abandoned` | agentul a renunțat la el: coada plină sau un mesaj corupt | doar dacă are marcajul |
+
+- **De ce și `pending` sau `abandoned`:** serverul poate avea evenimentul deși
+  confirmarea s-a pierdut. Un răspuns care vine după abandonare schimbă starea în
+  `accepted` sau `rejected`.
+- **Ce nu dovedește marcajul:** că serverul a primit ceva. Agentul poate cădea imediat
+  după ce îl scrie. Protecția e perechea: `client_event_id` e un UUID aleator, iar
+  cererea trebuie să numească exact amprenta lui.
+- **Retenția:** cel mult 7 zile de la starea finală, în limita a 100.000 de rânduri;
+  întâi se șterg cele mai vechi. Un rând `pending` nu se șterge. Agentul numără
+  rândurile șterse din cauza limitei, ca un refuz să se poată explica.
 
 ### 6.3 Răspunsul
 
@@ -752,8 +777,90 @@ Fiecare răspuns poartă un `outcome`:
 | `ok` | dovada e atașată | `notat_Tk` |
 | `content_gone` | fișierul nu mai există | `esuat` |
 | `content_changed` | amprenta actuală nu mai e cea cerută | `esuat` |
-| `refused_unknown` | agentul n-a raportat amprenta | `esuat`, plus un avertisment în jurnal: serverul a cerut ceva ce nu i s-a raportat |
+| `content_unreadable` | fișierul există, dar nu se poate citi: e blocat sau fără drept de acces | `esuat` |
+| `refused_unknown` | agentul n-a raportat amprenta sau nu mai are evenimentul (§6.2) | `esuat`, plus un avertisment în jurnal: ori serverul a cerut ceva ce nu i s-a raportat, ori cererea a venit după retenție |
 | `refused_policy` | cererea trece de plafonul agentului (§6.5) | `esuat`: e întrebat următorul agent (§5.8) |
+| `unsupported` | agentul nu știe să servească cererea: treapta sau `regions` nu sunt implementate în versiunea lui | `esuat`: e întrebat următorul agent |
+| `agent_error` | agentul n-a putut calcula din cauza lui: baza locală, memoria, termenul de execuție sau extractorul | `esuat`: e întrebat următorul agent |
+
+**Ordinea verificărilor pe agent** (21 decembrie 2026). Se oprește la prima care nu
+trece:
+
+1. **forma cererii,** după tabelul de mai jos. Una greșită nu primește răspuns și expiră
+   (§5.4): într-un mesaj greșit nici `request_id` nu e de încredere. Câmpurile
+   necunoscute se ignoră, iar în jurnal intră doar numele lor, nu și valorile;
+2. **ce știe agentul să servească:** `unsupported`, fără să atingă baza sau fișierul. La
+   v13, asta înseamnă `T2`, `T3` și `T1` cu `regions`;
+3. **evenimentul și perechea lui cu amprenta** (§6.2): `refused_unknown`;
+4. **plafonul** (§6.5): `refused_policy`. E după eveniment, ca agentul să nu spună „nu
+   am voie" despre un fișier pe care nu l-a raportat;
+5. **fișierul.** Dacă la cale nu mai e nimic sau e altceva decât un fișier obișnuit, de
+   exemplu un director: `content_gone`. Dacă mărimea nu e cea raportată:
+   `content_changed`, fără citire. Dacă nu se poate citi: `content_unreadable`. Tipul și
+   mărimea se verifică din nou după deschidere, pe descriptorul din care se citește;
+6. **amprenta octeților citiți.** Se citește cel mult mărimea raportată plus un octet.
+   Altă amprentă sau altă mărime: `content_changed`;
+7. **vectorul,** calculat din aceiași octeți (§7): `ok` sau `agent_error`.
+
+| Câmpul | Forma corectă |
+|---|---|
+| `request_id`, `client_event_id` | UUID în forma canonică: 36 de caractere, cu cratime și litere mici |
+| `sha256` | exact 64 de cifre hexazecimale, cu litere mici |
+| `tier` | `T1`, `T2` sau `T3`; orice altă valoare e o formă greșită |
+| `confirmation` | absent sau boolean |
+| `regions` | absent, `null` sau o listă nevidă de șiruri |
+
+O cerere greșită nu respectă tabelul. Una `unsupported` îl respectă, dar agentul nu știe
+s-o servească.
+
+- **Orice rezultat în afară de `ok` pleacă singur,** fără vector și fără conținut.
+- **O structură necitibilă nu e un eșec.** Vectorul o spune printr-un steag (§2.1), iar
+  răspunsul e `ok`.
+- **Agentul nu caută alte căi.** Un fișier mutat după raportare dă `content_gone`; în
+  zona supravegheată, mutarea produce un eveniment nou.
+- **Rezultatul cererii nu e categoria conținutului.** `unsupported` se numără separat, ca
+  eșec tehnic al cererii, iar `refused_policy` ca refuz local al politicii. Dacă alt
+  agent dă dovada, conținutul poate primi totuși verdict. Categoria lui se stabilește
+  abia la final, după §5.1 și `METRICS.md` §4.2.
+
+#### 6.3.1 Versiunea extractorului
+
+Hotărât pe 21 decembrie 2026. Trebuie să prindă tot ce poate face doi agenți cinstiți
+să dea vectori diferiți (§5.2). O altă listă `mscerts`, de exemplu, poate schimba codul
+semnăturii fără ca `pdp/` să se schimbe.
+
+Forma e `schemă+cod+biblioteci`, de exemplu `1+a1b2c3d4e5f6+0f9e8d7c6b5a`:
+
+- **schema:** primul octet al vectorului, în zecimal;
+- **codul:** primele 12 cifre hexazecimale ale SHA-256 peste fișierele `.py` din `pdp/`;
+- **bibliotecile:** la fel, peste fișierele instalate de `asn1crypto`, `certvalidator`,
+  `mscerts`, `olefile`, `oscrypto`, `pefile`, `signify` și `typing_extensions`, adică tot
+  ce importă `pdp/`, cu dependențele lor.
+
+Cum se calculează:
+
+- **La cod,** fișierele se iau în ordinea căii relative la rădăcina repo-ului, cu `/`.
+  Fiecare intră ca: calea, NUL, lungimea, NUL, textul cu capetele de linie aduse la LF.
+- **La biblioteci,** se iau în ordinea de mai sus, iar fișierele fiecăreia în ordinea căii
+  din `RECORD`, cu `/`. Fiecare intră ca: numele bibliotecii, NUL, calea, NUL, lungimea,
+  NUL, octeții neschimbați.
+- **Ordinea căilor** e cea lexicografică a octeților lor în UTF-8. Căile și numele
+  bibliotecilor intră în amprentă tot în UTF-8.
+- **Lungimea** e numărul de octeți care intră, deci după normalizarea capetelor de linie,
+  scris în zecimal, cu cifre ASCII.
+- **`RECORD` spune doar care sunt fișierele.** Amprenta se ia din conținutul lor de pe
+  disc, ca o modificare de după instalare să se vadă.
+- **Nu intră** `__pycache__`, fișierele `.pyc`, directoarele `.dist-info` și ce s-a
+  instalat în afara directorului de pachete.
+- **Dacă lipsește un fișier, o bibliotecă sau `RECORD`,** ori `RECORD` nu se poate citi,
+  nu există versiune, iar răspunsul e `agent_error`: un vector fără versiune nu se poate
+  compara.
+- **O calculează procesul care calculează și vectorul,** ca să descrie codul pe care l-a
+  încărcat.
+
+Versiunea de Python nu intră: agenții au 3.14, iar serverul 3.12, deci n-ar mai fi
+niciodată comparabili. Că dau același vector verifică vectorii de referință, doar pe
+fișierele de test. Versiunea rămâne o afirmație a agentului (§9).
 
 ### 6.4 Codurile serverului
 
@@ -772,6 +879,23 @@ evenimente.
 Configurația agentului are treapta maximă pe care o acceptă și un plafon de
 octeți pe cerere. Ce trece de ele primește `refused_policy`, fără conținut.
 Serverul nu poate trece peste plafonul acesta.
+
+**Cheia din configurație e `disclosure_max_tier`, iar implicit e `T0`** (hotărât pe
+21 decembrie 2026). `T3` se adaugă odată cu treapta, la v14, la fel și plafonul de
+octeți, care limitează doar conținutul.
+
+| `disclosure_max_tier` | Ce face agentul la pornire |
+|---|---|
+| lipsește | folosește `T0` și scrie un avertisment în jurnal |
+| `"T0"` sau `"T1"` | o folosește |
+| orice altceva: `"T3"` înainte de v14, alt șir, `null`, un boolean, un număr | eroare de configurare, nu pornește |
+
+- **O actualizare nu extinde singură divulgarea.** Dacă plafonul lipsește din
+  configurație, agentul refuză orice treaptă peste T0. Trecerea la o treaptă mai mare
+  cere o alegere scrisă în configurația acelei mașini.
+- **Șablonul de configurație scrie `T1`,** explicit.
+- **Înaintea unei măsurători,** configurația fiecărui endpoint se verifică. Altfel, un
+  plafon uitat ar apărea la evaluare ca abținere.
 
 O confirmare cu amprentele regiunilor (§5.2) e o dovadă fără conținut și e
 permisă și sub plafonul T1: amprentele nu poartă niciun octet din fișier.
@@ -799,7 +923,8 @@ heartbeat, fără să aștepte intervalul.
 ### 6.7 Regulile de siguranță
 
 - Cererea numește un eveniment și o amprentă, niciodată o cale.
-- Agentul refuză o amprentă pe care n-a raportat-o.
+- Agentul refuză o amprentă pe care n-a raportat-o. „Raportată" înseamnă că trimiterea
+  evenimentului a început, iar serverul nu l-a respins definitiv (§6.2).
 - Agentul trimite doar dacă amprenta actuală a fișierului e cea cerută.
 - Plafonul de divulgare se impune pe agent, nu doar pe server.
 
@@ -825,15 +950,27 @@ Fără ele, cererea de conținut ar fi o primitivă de exfiltrare.
 
 Drumul T0 → T1 → T3 e deci complet cu v14. Agentul se comite primul.
 
+**`unsupported` există de la v13,** ca un agent rămas la v13 să poată răspunde unei
+cereri T3 de la un server v14. Agenții v12 ignoră cererile, deci la ei ele doar expiră.
+
 ---
 
 ## 7. Când se calculează T1
 
 La cerere. La prima citire agentul calculează doar amprenta. Vectorul T1 și
 verificarea semnăturii se fac abia când serverul le cere, într-o a doua citire
-care recalculează amprenta; dacă nu se potrivește, răspunsul e `content_changed`
-și nu pleacă nimic. Metoda pentru entropie e fixată la §2.1; pe endpoint se
-măsoară doar cât costă, cu citirea de pe disc inclusă.
+care recalculează amprenta; dacă nu se potrivește, pleacă doar rezultatul
+`content_changed`, fără vector. Amprenta și vectorul ies din aceiași octeți,
+citiți o singură dată, deci vectorul descrie sigur conținutul cerut.
+
+**Calculul rulează într-un proces separat** (hotărât pe 21 decembrie 2026), câte unul pe
+cerere și unul singur odată, cu o limită de memorie și un termen de execuție. Pe un fir
+al agentului, numărarea octeților oprește toate celelalte fire cât durează: la o probă
+pe gazdă, un fișier de 200 MiB a blocat agentul 8,71 s, față de 0,01 s cu un proces
+separat. Depășirea limitei sau a termenului dă `agent_error`.
+
+Metoda pentru entropie e fixată la §2.1; pe endpoint se măsoară doar cât costă, cu
+citirea de pe disc inclusă.
 
 ---
 

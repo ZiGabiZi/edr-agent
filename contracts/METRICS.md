@@ -745,7 +745,7 @@ Pentru fiecare fișier din corpus, exact una dintre:
 | `ratare` | oracolul spune malițios, protocolul spune nedetectat |
 | `alarmă` | oracolul spune nedetectat, protocolul spune malițios |
 | `abținere` | politica a oprit divulgarea înainte de verdict, prin plafonul serverului sau prin refuzul agenților (`nedecis_sub_politica`, `PROTOCOL.md` §5.1) |
-| `eșec tehnic` | protocolul n-a putut da un verdict: fișierul a dispărut sau s-a schimbat, niciun agent n-a mai răspuns, ori scanarea de la T3 n-a reușit (`nedecis_tehnic`) |
+| `eșec tehnic` | protocolul n-a putut da un verdict: fișierul a dispărut, s-a schimbat sau nu s-a putut citi, agentul n-a putut calcula sau nu știe treapta cerută (`unsupported`, numărat separat), niciun agent n-a mai răspuns, ori scanarea de la T3 n-a reușit (`nedecis_tehnic`) |
 | `fără referință` | oracolul spune `analysis_failed`, orice ar spune protocolul |
 
 **Eșecul tehnic are și el coloană proprie** (30 noiembrie 2026). Nu e o
