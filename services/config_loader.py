@@ -1,9 +1,12 @@
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
+
+logger = logging.getLogger(__name__)
 
 REQUIRED_CONFIG_KEYS = ["server_url", "agent_version"]
 
@@ -76,6 +79,17 @@ AUTH_TUNABLES: Dict[str, Any] = {
     # La ce interval se repetă semnalul, cu adâncimea cozii, cât timp durează.
     "auth_alarm_repeat_seconds": ((int, float), False),
 }
+
+# Până la ce treaptă are voie agentul să răspundă când serverul îi cere dovezi
+# despre un fișier (contracts/PROTOCOL.md §6.5). T3, conținutul întreg, se adaugă
+# aici abia când agentul știe să-l trimită.
+#
+# Absentă, cheia înseamnă T0, nu ce știe versiunea instalată: altfel, o simplă
+# actualizare ar extinde divulgarea pe mașini unde nimeni n-a hotărât asta. O
+# valoare greșită oprește pornirea, fiindcă nu se poate ghici ce s-a vrut.
+DISCLOSURE_MAX_TIER_KEY = "disclosure_max_tier"
+VALID_DISCLOSURE_MAX_TIERS = ("T0", "T1")
+DEFAULT_DISCLOSURE_MAX_TIER = "T0"
 
 # Căile fișierelor de stare locală a mașinii: credențialele și identitatea.
 # Nevalidate ca reglaje numerice, ci ca șiruri nevide. Valorile implicite stau
@@ -176,6 +190,15 @@ def validate_config(config: Dict[str, Any]) -> None:
     if invalid_keys:
         errors.append(f"Invalid or empty values for fields: {', '.join(invalid_keys)}")
 
+    if (
+        DISCLOSURE_MAX_TIER_KEY in config
+        and config[DISCLOSURE_MAX_TIER_KEY] not in VALID_DISCLOSURE_MAX_TIERS
+    ):
+        errors.append(
+            f"{DISCLOSURE_MAX_TIER_KEY} must be one of: "
+            f"{', '.join(VALID_DISCLOSURE_MAX_TIERS)}"
+        )
+
     if errors:
         raise ConfigError(" | ".join(errors))
 
@@ -241,6 +264,17 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
 
     if "recursive_monitoring" not in normalized_config:
         normalized_config["recursive_monitoring"] = DEFAULT_RECURSIVE_MONITORING
+
+    if DISCLOSURE_MAX_TIER_KEY not in normalized_config:
+        normalized_config[DISCLOSURE_MAX_TIER_KEY] = DEFAULT_DISCLOSURE_MAX_TIER
+        # Lipsa e permisă, dar nu trebuie să treacă neobservată: serverul ar vedea
+        # doar refuzuri, fără să se știe că vin dintr-o cheie uitată.
+        logger.warning(
+            "%s is missing from the configuration; using %s. The agent will "
+            "refuse every request for evidence beyond that tier.",
+            DISCLOSURE_MAX_TIER_KEY,
+            DEFAULT_DISCLOSURE_MAX_TIER,
+        )
 
     unique_directories = []
     seen_directories = set()

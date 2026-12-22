@@ -298,6 +298,12 @@ aceeași imagine de instalare să poată fi desfășurată pe oricâte endpoint-
 Scris fix în șablon, a doua mașină ar revendica numele primei și ar fi respinsă
 cu `409`. Pune-l doar dacă vrei un nume impus pe o mașină anume.
 
+`disclosure_max_tier` spune până la ce treaptă are voie agentul să răspundă când
+serverul cere dovezi despre un fișier: `T0` (nimic peste amprentă și metadate) sau
+`T1` (și vectorul de trăsături, fără niciun octet de conținut). Șablonul scrie `T1`.
+Dacă cheia lipsește, agentul folosește `T0` și scrie un avertisment, ca o
+actualizare să nu extindă singură divulgarea; orice altă valoare oprește pornirea.
+
 Pune secretul de înrolare în `enrollment_secret`, apoi:
 
 ```bash

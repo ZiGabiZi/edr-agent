@@ -7,6 +7,8 @@
     ],
     "recursive_monitoring": true,
 
+    "disclosure_max_tier": "T1",
+
     "settle_quiet_seconds": 1.0,
     "settle_max_wait_seconds": 60.0,
     "release_poll_seconds": 0.25,

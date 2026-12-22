@@ -66,6 +66,14 @@ class ShippedTemplateTests(unittest.TestCase):
         self.assertNotIn("agent_id", config)
         self.assertTrue(config["server_url"])
 
+    def test_the_template_writes_the_disclosure_ceiling(self) -> None:
+        """
+        Fără cheie, agentul merge cu T0 și refuză orice cerere. La o măsurătoare,
+        refuzurile acelea ar arăta ca abțineri, nu ca o cheie uitată.
+        """
+        template = json.loads(EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(template.get("disclosure_max_tier"), "T1")
+
     def test_the_machine_config_stays_out_of_version_control(self) -> None:
         """
         Perechea șablon/local nu ține singură: dacă regula de ignorare dispare,
