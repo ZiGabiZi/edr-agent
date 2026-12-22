@@ -1,0 +1,135 @@
+"""
+Răspunsul agentului la o cerere de dovezi.
+==========================================
+
+Problema rezolvată:
+    Fiecare întrebare are deja codul ei: forma cererii
+    (services/disclosure_request.py), evenimentul raportat (EventSpool), plafonul
+    din configurație și calculul (services/t1_evidence.py). Aici sunt puse în
+    ordine și fiecare refuz își primește numele.
+
+De ce contează ordinea (contracts/PROTOCOL.md §6.3):
+    - o cerere pe care agentul nu știe s-o servească nu atinge nici baza, nici
+      fișierul;
+    - evenimentul se verifică înaintea plafonului: „nu am voie" despre un fișier
+      neraportat ar fi un răspuns fals;
+    - fișierul se deschide ultimul, doar pentru o cerere legitimă și permisă.
+
+Ce primește apelantul:
+    Un răspuns pentru orice cerere cu forma corectă, inclusiv când baza locală nu
+    se poate citi. Cererile cu formă greșită sunt oprite înainte, de
+    read_request(), fiindcă ele nu primesc răspuns.
+"""
+
+import logging
+from typing import NamedTuple, Optional
+
+from services.config_loader import VALID_DISCLOSURE_MAX_TIERS
+from services.disclosure_request import TIERS, DisclosureRequest
+from services.event_spool import EventSpool, EventSpoolError
+from services.stop_signal import StopSignal
+from services.t1_evidence import AGENT_ERROR, compute_t1
+
+
+UNSUPPORTED = "unsupported"
+REFUSED_UNKNOWN = "refused_unknown"
+REFUSED_POLICY = "refused_policy"
+
+# De la cea mai mică divulgare la cea mai mare.
+_TIER_ORDER = ("T0",) + TIERS
+
+
+class DisclosureAnswer(NamedTuple):
+    """Vectorul și versiunea există doar când `outcome` e `ok`."""
+
+    request_id: str
+    outcome: str
+    vector: Optional[bytes] = None
+    extractor_version: Optional[str] = None
+    # Rămâne pe agent: spune că merită reîncercat, nu face parte din răspuns.
+    access_denied: bool = False
+
+
+class DisclosureResponder:
+    """Răspunde la câte o cerere. Nu reîncearcă și nu trimite nimic."""
+
+    def __init__(
+        self,
+        spool: EventSpool,
+        max_tier: str,
+        memory_bytes: int,
+        timeout_seconds: float,
+        stop_event: StopSignal,
+        logger: logging.Logger,
+    ):
+        # Un plafon necunoscut nu are voie să devină tăcut unul mai permisiv.
+        if max_tier not in VALID_DISCLOSURE_MAX_TIERS:
+            raise ValueError(f"Unknown disclosure tier ceiling: {max_tier!r}")
+        self._spool = spool
+        self._max_tier = max_tier
+        self._memory_bytes = memory_bytes
+        self._timeout_seconds = timeout_seconds
+        self._stop_event = stop_event
+        self._logger = logger
+
+    def answer(self, request: DisclosureRequest) -> DisclosureAnswer:
+        """
+        Răspunsul la o cerere cu forma corectă.
+
+        Ridică doar LimitedProcessStopped, când agentul se oprește în timpul
+        calculului: atunci nu există un rezultat, iar cererea rămâne fără răspuns.
+        """
+        if not request.is_supported:
+            return self._without_evidence(request, UNSUPPORTED)
+
+        try:
+            event = self._spool.find_reported(request.client_event_id, request.sha256)
+        except EventSpoolError as error:
+            # Nu e un refuz: agentul nu știe dacă a raportat fișierul.
+            self._logger.error(
+                "Cannot look up event %s for a disclosure request: %s",
+                request.client_event_id,
+                error,
+            )
+            return DisclosureAnswer(request.request_id, AGENT_ERROR)
+
+        if event is None:
+            # Contorul ajută la explicarea refuzului: evenimentul poate să fi fost
+            # raportat, dar uitat înainte de termen, când s-a umplut tabela.
+            self._logger.warning(
+                "Event %s is not one the server can ask about "
+                "(%d reported file(s) forgotten early so far).",
+                request.client_event_id,
+                self._spool.reported_removed_early(),
+            )
+            return self._without_evidence(request, REFUSED_UNKNOWN)
+
+        if _TIER_ORDER.index(request.tier) > _TIER_ORDER.index(self._max_tier):
+            return self._without_evidence(request, REFUSED_POLICY)
+
+        evidence = compute_t1(
+            event,
+            self._memory_bytes,
+            self._timeout_seconds,
+            self._stop_event,
+            self._logger,
+        )
+        return DisclosureAnswer(
+            request.request_id,
+            evidence.outcome,
+            evidence.vector,
+            evidence.extractor_version,
+            evidence.access_denied,
+        )
+
+    def _without_evidence(
+        self, request: DisclosureRequest, outcome: str
+    ) -> DisclosureAnswer:
+        self._logger.info(
+            "Disclosure request %s for %s answered with %s (ceiling %s)",
+            request.request_id,
+            request.tier,
+            outcome,
+            self._max_tier,
+        )
+        return DisclosureAnswer(request.request_id, outcome)
