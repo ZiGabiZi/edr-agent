@@ -18,9 +18,12 @@ De ce există acest fișier:
 
 import logging
 import unittest
+from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Iterator
+from unittest import mock
 
 import agent
 
@@ -42,6 +45,33 @@ def _root_handlers_writing_to(path: Path) -> list:
     ]
 
 
+@contextmanager
+def _configured_log() -> Iterator[Path]:
+    """configure_logging() pe un fișier temporar, cu root-ul pus la loc după."""
+    root = logging.getLogger()
+    saved_handlers = root.handlers[:]
+    saved_level = root.level
+
+    with TemporaryDirectory() as temporary_directory:
+        log_path = Path(temporary_directory) / "agent.log"
+        try:
+            # Root-ul e golit înainte de apel: configure_logging folosește
+            # force=True, care ar închide handlerele instalate de runner.
+            # Ele sunt puse la loc în finally, neatinse.
+            root.handlers[:] = []
+            agent.configure_logging(log_file_path=log_path)
+            yield log_path
+        finally:
+            # Handlerele noi se închid înainte de ștergerea directorului
+            # temporar: pe Windows un fișier cu handle deschis nu poate fi
+            # șters, iar cleanup-ul ar arunca PermissionError.
+            for handler in root.handlers:
+                if handler not in saved_handlers:
+                    handler.close()
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+
+
 class LoggingSetupIsolationTests(unittest.TestCase):
     """Jurnalizarea se instalează la pornirea procesului, nu la import."""
 
@@ -56,36 +86,35 @@ class LoggingSetupIsolationTests(unittest.TestCase):
 
     def test_configure_logging_installs_a_rotating_file_handler(self) -> None:
         """Instalarea la cerere funcționează și păstrează rotația activă."""
-        root = logging.getLogger()
-        saved_handlers = root.handlers[:]
-        saved_level = root.level
+        with _configured_log() as log_path:
+            installed = _root_handlers_writing_to(log_path)
+            self.assertEqual(len(installed), 1)
+            self.assertIsInstance(installed[0], RotatingFileHandler)
 
-        with TemporaryDirectory() as temporary_directory:
-            log_path = Path(temporary_directory) / "agent.log"
+            # Valorile exacte nu sunt fixate aici: contează că rotația e
+            # activă, nu pragul ales, care poate fi reglat fără regresie.
+            self.assertGreater(installed[0].maxBytes, 0)
+            self.assertGreater(installed[0].backupCount, 0)
+
+    def test_a_line_with_an_unpaired_surrogate_reaches_the_file(self) -> None:
+        """
+        Numele e scris ca text, iar restul liniei și liniile vecine rămân. Se
+        verifică și un traceback: textul excepției poate conține aceeași cale.
+        """
+        with _configured_log() as log_path, mock.patch("sys.stderr"):
+            logger = logging.getLogger("agent")
+            logger.warning("Raport pentru %s, ș păstrat", "C:\\zona\\\ud800.exe")
             try:
-                # Root-ul e golit înainte de apel: configure_logging folosește
-                # force=True, care ar închide handlerele instalate de runner.
-                # Ele sunt puse la loc în finally, neatinse.
-                root.handlers[:] = []
-                agent.configure_logging(log_file_path=log_path)
+                raise OSError("nu se poate citi \udfff.exe")
+            except OSError:
+                logger.exception("Citire eșuată")
+            logger.info("linia următoare")
 
-                installed = _root_handlers_writing_to(log_path)
-                self.assertEqual(len(installed), 1)
-                self.assertIsInstance(installed[0], RotatingFileHandler)
+            written = log_path.read_text(encoding="utf-8")
 
-                # Valorile exacte nu sunt fixate aici: contează că rotația e
-                # activă, nu pragul ales, care poate fi reglat fără regresie.
-                self.assertGreater(installed[0].maxBytes, 0)
-                self.assertGreater(installed[0].backupCount, 0)
-            finally:
-                # Handlerele noi se închid înainte de ștergerea directorului
-                # temporar: pe Windows un fișier cu handle deschis nu poate fi
-                # șters, iar cleanup-ul ar arunca PermissionError.
-                for handler in root.handlers:
-                    if handler not in saved_handlers:
-                        handler.close()
-                root.handlers[:] = saved_handlers
-                root.setLevel(saved_level)
+        self.assertIn("[WARNING] - Raport pentru C:\\zona\\\\ud800.exe, ș păstrat", written)
+        self.assertIn("OSError: nu se poate citi \\udfff.exe", written)
+        self.assertIn("[INFO] - linia următoare", written)
 
 
 if __name__ == "__main__":

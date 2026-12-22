@@ -73,6 +73,13 @@ def configure_logging(
         tăcută a lui agent.log — exact tipul de eșec pe care un agent EDR nu
         și-l permite. Tot force=True face funcția sigură la un al doilea apel:
         handlerele vechi sunt închise, nu duplicate.
+
+    errors="backslashreplace":
+        Un nume de fișier Windows poate conține un surogat nepereche, care nu
+        se poate scrie în UTF-8. Implicit, linia care îl conține lipsea cu
+        totul din agent.log și apărea doar pe consolă, tocmai la mesajele despre
+        un fișier cu probleme. Acum surogatul se scrie ca text (\\ud800). E aici,
+        nu la fiecare mesaj, ca un mesaj adăugat mai târziu să nu se poată pierde.
         """
     logging.basicConfig(
         level=level,
@@ -83,6 +90,7 @@ def configure_logging(
                 maxBytes=_LOG_FILE_MAX_BYTES,
                 backupCount=_LOG_FILE_BACKUP_COUNT,
                 encoding="utf-8",
+                errors="backslashreplace",
             ),
             logging.StreamHandler(),
         ],
