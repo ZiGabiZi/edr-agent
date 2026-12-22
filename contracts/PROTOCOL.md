@@ -740,6 +740,10 @@ Precizat pe 21 decembrie 2026, înaintea codului:
 - **Doar evenimentele cu amprentă** au un rând. El se scrie în aceeași tranzacție
   cu evenimentul din coadă, iar starea se schimbă în aceeași tranzacție cu
   ștergerea lui.
+- **Calea din tabelă e codată,** în aceeași formă ca în eveniment (`wire-contract.json`,
+  notele lui `event_create_request`). Agentul o decodează doar local, când deschide
+  fișierul. O cale care nu se poate decoda înseamnă o bază locală stricată, deci
+  `agent_error`, nu `content_gone`.
 - **Marcajul de trimitere** se scrie pe disc înaintea primei încercări de a trimite
   evenimentul.
 
