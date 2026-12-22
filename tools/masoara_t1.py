@@ -401,6 +401,19 @@ def _commit() -> str:
         return "necunoscut"
 
 
+def conditions() -> Dict[str, Any]:
+    """Mașina pe care se măsoară și versiunea codului."""
+    total, free = _system_memory()
+    return {
+        "agent": _commit(),
+        "python": platform.python_version(),
+        "windows": platform.version(),
+        "procesoare": os.cpu_count(),
+        "ram_mib": round(total / MIB),
+        "ram_liber_la_inceput_mib": round(free / MIB),
+    }
+
+
 def _show(row: Dict[str, Any]) -> None:
     stages = " ".join(f"{row.get(stage, '-'):>9}" for stage in STAGES)
     print(
@@ -430,15 +443,9 @@ def main(arguments: Optional[List[str]] = None) -> None:
     if options.iesire.exists():
         parser.error(f"{options.iesire} există deja; alege alt nume")
 
-    total, free = _system_memory()
     results: Dict[str, Any] = {
         "conditii": {
-            "agent": _commit(),
-            "python": platform.python_version(),
-            "windows": platform.version(),
-            "procesoare": os.cpu_count(),
-            "ram_mib": round(total / MIB),
-            "ram_liber_la_inceput_mib": round(free / MIB),
+            **conditions(),
             "limita_mib": options.memorie_mib,
             "termen_s": options.termen,
         },
