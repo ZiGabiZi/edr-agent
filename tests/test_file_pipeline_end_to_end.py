@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, List
 
 import agent
 from services.event_spool import EventSpool
+from services.path_encoding import decode_path
 
 
 _SETTLE_QUIET_SECONDS = 0.4
@@ -299,6 +300,34 @@ class FilePipelineEndToEndTests(unittest.TestCase):
             f"citirea amprentării a produs un eveniment în plus: "
             f"{[(Path(e['file_path']).name, e['event_type']) for e in events]}",
         )
+
+    @unittest.skipUnless(os.name == "nt", "doar Windows permite surogate nepereche în nume")
+    def test_a_name_with_an_unpaired_surrogate_reaches_the_spool(self) -> None:
+        """
+        Numele nu se poate scrie în UTF-8, deci coada îl refuza, iar după cinci
+        încercări evenimentul era aruncat.
+
+        Fișierul intră în zonă într-un folder mutat: atunci numele lui vine din
+        listarea directorului, nu din notificarea lui Windows.
+        """
+        outside = tempfile.TemporaryDirectory(prefix="edr-e2e-outside-", dir=self.watched_dir.parent)
+        self.addCleanup(outside.cleanup)
+        folder = Path(outside.name) / "folder"
+        folder.mkdir()
+        content = b"continut-cu-nume-imposibil"
+        (folder / "\ud800.exe").write_bytes(content)
+
+        self._start_monitor()
+        os.replace(folder, self.watched_dir / "folder")
+
+        events = self._wait_for_events(1)
+        self.assertEqual([Path(e["file_path"]).name for e in events], ["<D800>.exe"])
+        event = events[0]
+        self.assertEqual(event["sha256"], hashlib.sha256(content).hexdigest())
+
+        real_path = Path(decode_path(event["file_path"]))
+        self.assertEqual(real_path.name, "\ud800.exe")
+        self.assertEqual(real_path.read_bytes(), content)
 
     def test_a_file_written_constantly_does_not_hide_the_others(self) -> None:
         """

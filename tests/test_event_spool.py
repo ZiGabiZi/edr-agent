@@ -28,6 +28,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from services.event_spool import EventSpool, EventSpoolError
 
@@ -156,6 +157,47 @@ class FailedWriteLeavesNoTraceTests(_SpoolTestCase):
 
         self.assertIn("disk I/O error", str(raised.exception))
         self.assertTrue(any("rollback failed" in line for line in logs.output))
+
+    def test_text_that_sqlite_cannot_write_leaves_no_transaction_open(self) -> None:
+        with self.assertRaises(UnicodeEncodeError):
+            self.spool.enqueue({"n": "\ud800"})
+
+        self.assertFalse(self.spool._connection.in_transaction)
+        self.spool.enqueue({"n": 1})
+        self.assertEqual(self._committed_rows(), [('{"n": 1}', 0)])
+
+    def test_an_exception_that_is_not_from_sqlite_undoes_the_write(self) -> None:
+        """
+        Excepția vine după INSERT sau DELETE, deci fără rollback rândul ar
+        aștepta în tranzacție și l-ar confirma următoarea scriere.
+        """
+        self.spool.enqueue({"n": 1})
+        row_id = self._only_row_id()
+        writes = {
+            "add": lambda: self.spool.enqueue({"n": 2}),
+            "mark_accepted": lambda: self.spool.mark_sent(row_id),
+            "mark_rejected": lambda: self.spool.mark_rejected(row_id),
+            "mark_dispatch_started": lambda: self.spool.mark_dispatch_started(row_id),
+        }
+
+        for method, write in writes.items():
+            for error in (RuntimeError("neașteptat"), KeyboardInterrupt()):
+                with self.subTest(method, error=type(error).__name__):
+                    with mock.patch.object(self.spool._reported, method, side_effect=error):
+                        with self.assertRaises(type(error)) as raised:
+                            write()
+
+                    self.assertIs(raised.exception, error)
+                    self.assertFalse(self.spool._connection.in_transaction)
+                    self._commit_through_another_operation()
+                    self.assertEqual(self._committed_rows(), [('{"n": 1}', 0)])
+
+    def test_a_row_id_too_large_for_sqlite_leaves_no_transaction_open(self) -> None:
+        for write in (self.spool.record_attempt, self.spool.mark_sent):
+            with self.subTest(write.__name__):
+                with self.assertRaises(OverflowError):
+                    write(2**63)
+                self.assertFalse(self.spool._connection.in_transaction)
 
 
 class DropMessagesFollowTheCommitTests(_SpoolTestCase):

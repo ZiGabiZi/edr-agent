@@ -40,8 +40,9 @@ Alegeri de implementare:
     - O singură conexiune partajată (check_same_thread=False) serializată
       printr-un threading.Lock propriu — simplu și suficient pentru
       debitul de evenimente al unui singur agent.
-    - Orice eroare SQLite într-o scriere anulează tranzacția înainte de a
-      ridica EventSpoolError. sqlite3 deschide singur o tranzacție la prima
+    - Orice excepție într-o scriere anulează tranzacția, nu doar erorile
+      SQLite: un text care nu se poate scrie în UTF-8, de exemplu, dă
+      UnicodeEncodeError. sqlite3 deschide singur o tranzacție la prima
       modificare, iar conexiunea e partajată: fără rollback, ce reușise
       înaintea erorii ar fi confirmat de următorul commit, de pe orice thread.
     - Aceeași bază ține și fișierele raportate (services/reported_events.py),
@@ -54,8 +55,9 @@ import logging
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from services.reported_events import (
     DEFAULT_MAX_REPORTED_ROWS,
@@ -156,7 +158,7 @@ class EventSpool:
 
         with self._lock:
             now = self._clock()
-            try:
+            with self._write_transaction_locked("Could not enqueue event"):
                 self._connection.execute(
                     "INSERT INTO event_spool (payload) VALUES (?)",
                     (serialized_payload,),
@@ -167,10 +169,6 @@ class EventSpool:
                 added = self._reported.add(self._connection, row_id, event_payload, now)
                 dropped = self._evict_oldest_if_full_locked(now)
                 change = self._reported.make_room(self._connection, added, now)
-                self._connection.commit()
-            except sqlite3.Error as error:
-                self._rollback_quietly_locked()
-                raise EventSpoolError(f"Could not enqueue event: {error}") from error
 
             # Abia după commit: dacă tranzacția eșuează, rollback-ul anulează
             # și ștergerea, iar un mesaj scris înainte ar anunța pierderea unor
@@ -182,6 +180,25 @@ class EventSpool:
                     self.max_events,
                     dropped,
                 )
+
+    @contextmanager
+    def _write_transaction_locked(self, failure: str) -> Iterator[None]:
+        """
+        Confirmă scrierile din bloc împreună sau le anulează pe toate.
+
+        O eroare SQLite iese ca EventSpoolError, cu textul din failure. Orice
+        altă excepție iese neschimbată, dar tot după rollback: conexiunea e
+        partajată, deci cauza nu contează pentru ce ar rămâne în ea.
+        Trebuie folosită doar cu _lock deținut.
+        """
+        try:
+            yield
+            self._connection.commit()
+        except BaseException as error:
+            self._rollback_quietly_locked()
+            if isinstance(error, sqlite3.Error):
+                raise EventSpoolError(f"{failure}: {error}") from error
+            raise
 
     def _rollback_quietly_locked(self) -> None:
         """
@@ -289,17 +306,11 @@ class EventSpool:
         îl trimite din memorie, o coadă plină îl poate scoate de pe disc.
         """
         with self._lock:
-            try:
+            with self._write_transaction_locked(f"Could not delete spooled event {row_id}"):
                 self._connection.execute(
                     "DELETE FROM event_spool WHERE id = ?", (row_id,)
                 )
                 mark_state(self._connection, row_id, self._clock())
-                self._connection.commit()
-            except sqlite3.Error as error:
-                self._rollback_quietly_locked()
-                raise EventSpoolError(
-                    f"Could not delete spooled event {row_id}: {error}"
-                ) from error
 
     def mark_dispatch_started(self, row_id: int) -> None:
         """
@@ -311,31 +322,21 @@ class EventSpool:
         schimbă niciun rând.
         """
         with self._lock:
-            try:
+            with self._write_transaction_locked(
+                f"Could not mark spooled event {row_id} as being sent"
+            ):
                 self._reported.mark_dispatch_started(
                     self._connection, row_id, self._clock()
                 )
-                self._connection.commit()
-            except sqlite3.Error as error:
-                self._rollback_quietly_locked()
-                raise EventSpoolError(
-                    f"Could not mark spooled event {row_id} as being sent: {error}"
-                ) from error
 
     def record_attempt(self, row_id: int) -> None:
         """Incrementează contorul de încercări eșuate al unui eveniment (observabilitate)."""
         with self._lock:
-            try:
+            with self._write_transaction_locked(f"Could not update spooled event {row_id}"):
                 self._connection.execute(
                     "UPDATE event_spool SET attempts = attempts + 1 WHERE id = ?",
                     (row_id,),
                 )
-                self._connection.commit()
-            except sqlite3.Error as error:
-                self._rollback_quietly_locked()
-                raise EventSpoolError(
-                    f"Could not update spooled event {row_id}: {error}"
-                ) from error
 
     def pending_count(self) -> int:
         """Numărul de evenimente aflate încă în coadă."""

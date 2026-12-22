@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 from uuid import uuid4
 
+from services.path_encoding import encode_path
+
 
 FileEventCallback = Callable[[Dict[str, str]], None]
 
@@ -71,6 +73,10 @@ def build_file_event_payload(
     Rămâne opțional pentru compatibilitate cu apelurile care nu trec încă prin
     tracker; absent, se folosește ceasul de acum.
 
+    file_path se dă în forma reală și pleacă în forma codată
+    (services/path_encoding.py). Cine redeschide fișierul după payload trebuie
+    să o decodeze întâi.
+
     settle_wait_ms și hash_duration_ms călătoresc sub measurements — model
     separat structural tocmai ca să nu se amestece cu câmpurile care descriu
     fișierul. Niciun câmp de acolo nu are voie să intre într-o decizie de
@@ -124,7 +130,7 @@ def build_file_event_payload(
 
     current_time = datetime.now(timezone.utc).isoformat()
     event_time = occurred_at or current_time
-    normalized_path = normalize_file_path(file_path)
+    encoded_path = encode_path(normalize_file_path(file_path))
 
     # description NU se emite pentru evenimentele de fișier, deliberat.
     #
@@ -148,7 +154,7 @@ def build_file_event_payload(
         "agent_instance_id": agent_instance_id,
         "event_type": event_type,
         "occurred_at": event_time,
-        "file_path": normalized_path,
+        "file_path": encoded_path,
     }
 
     if sha256 is not None:
