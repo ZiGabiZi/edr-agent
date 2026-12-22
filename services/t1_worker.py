@@ -24,6 +24,14 @@ Ce nu se prinde aici:
     O cale care nu se poate decoda, memoria epuizată sau o versiune care nu se
     poate calcula opresc procesul cu o eroare. Agentul o vede și răspunde
     `agent_error`: sunt problemele lui, nu ale fișierului.
+
+De ce se urmărește memoria:
+    Extractorul ia orice eroare a bibliotecilor de citire drept structură
+    necitibilă. Pentru un fișier stricat e corect. Dar și lipsa de memorie ajunge
+    acolo, iar un fișier bun ar primi un vector greșit, cu rezultatul `ok`.
+    Python anunță fiecare excepție ridicată, chiar dacă cineva o prinde, deci se
+    vede de aici dacă a lipsit memoria. În pdp/ nu se poate repara fără o versiune
+    nouă a motorului: codul lui intră în amprenta acestuia.
 """
 
 import base64
@@ -33,7 +41,9 @@ import os
 import platform
 import stat
 import sys
-from typing import Any, Dict
+from contextlib import contextmanager
+from types import CodeType
+from typing import Any, Dict, Iterator
 
 from pdp import extension_from_path, extract_vector
 from services.extractor_version import extractor_version
@@ -44,6 +54,11 @@ from services.t1_evidence import (
     CONTENT_UNREADABLE,
     OK,
 )
+
+
+# Un loc liber pentru unelte: 0, 1, 2 și 5 sunt rezervate pentru debugger, coverage,
+# profiler și optimizator (https://docs.python.org/3/library/sys.monitoring.html).
+_MONITORING_TOOL = 4
 
 
 class _NotServed(Exception):
@@ -65,10 +80,11 @@ def compute(encoded_path: str, sha256: str, file_size: int) -> Dict[str, Any]:
     except _NotServed as problem:
         return {"outcome": problem.outcome, "access_denied": problem.access_denied}
 
-    version = extractor_version()
-    # Extensia se ia din forma codată, singura pe care o are și serverul. Când
-    # își reface vectorul din fișierul întreg, trebuie să obțină același rezultat.
-    vector = extract_vector(content, extension_from_path(encoded_path))
+    with _no_hidden_memory_error():
+        version = extractor_version()
+        # Extensia se ia din forma codată, singura pe care o are și serverul. Când
+        # își reface vectorul din fișierul întreg, trebuie să obțină același rezultat.
+        vector = extract_vector(content, extension_from_path(encoded_path))
     return {
         "outcome": OK,
         "vector": base64.b64encode(vector).decode("ascii"),
@@ -77,6 +93,31 @@ def compute(encoded_path: str, sha256: str, file_size: int) -> Dict[str, Any]:
         "libraries": version.libraries,
         "python": platform.python_version(),
     }
+
+
+@contextmanager
+def _no_hidden_memory_error() -> Iterator[None]:
+    """Ridică MemoryError la ieșire dacă a apărut una înăuntru, chiar prinsă."""
+    seen = False
+
+    def on_raise(code: CodeType, offset: int, error: BaseException) -> None:
+        nonlocal seen
+        if isinstance(error, MemoryError):
+            seen = True
+
+    monitoring = sys.monitoring
+    monitoring.use_tool_id(_MONITORING_TOOL, "t1_worker")
+    try:
+        monitoring.register_callback(
+            _MONITORING_TOOL, monitoring.events.RAISE, on_raise
+        )
+        monitoring.set_events(_MONITORING_TOOL, monitoring.events.RAISE)
+        yield
+    finally:
+        # Scoate și evenimentele, și funcția.
+        monitoring.free_tool_id(_MONITORING_TOOL)
+    if seen:
+        raise MemoryError("ran out of memory while reading the structure")
 
 
 def _read(path: str, file_size: int) -> bytes:

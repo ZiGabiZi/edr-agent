@@ -44,6 +44,7 @@ from services.t1_evidence import (
     compute_t1,
 )
 from tests.pdp_support import fixture, fixture_paths
+from tools.masoara_t1 import build
 
 if sys.platform == "win32":
     import _winapi
@@ -104,6 +105,33 @@ class WorkerTests(_FileTestCase):
     def test_an_empty_file_has_a_vector(self) -> None:
         answer = self.compute(self.write("gol.txt", b""), b"")
         self.assertEqual(b64decode(answer["vector"]), extract_vector(b"", "txt"))
+
+    def test_a_hidden_lack_of_memory_is_not_a_broken_structure(self) -> None:
+        # Bibliotecile fiecărei familii: extractorul prinde orice eroare a lor.
+        for name, library in (
+            ("zip_nested.zip", "zipfile.ZipFile"),
+            ("custom_actions.msi", "olefile.OleFileIO"),
+            ("pe_plain.dll", "pefile.PE"),
+        ):
+            with self.subTest(name):
+                content = fixture(name)
+                path = self.write(name, content)
+                with patch(library, side_effect=MemoryError("simulat")):
+                    with self.assertRaises(MemoryError):
+                        self.compute(path, content)
+                # Aceeași eroare, dar de citire, ține de fișier.
+                with patch(library, side_effect=ValueError("simulat")):
+                    self.assertEqual(self.compute(path, content)["outcome"], OK)
+
+    def test_the_memory_watch_ends_with_the_calculation(self) -> None:
+        content = fixture("zip_nested.zip")
+        path = self.write("a.zip", content)
+        self.compute(path, content)
+        with patch("services.t1_worker.extract_vector", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.compute(path, content)
+        self.assertIsNone(sys.monitoring.get_tool(t1_worker._MONITORING_TOOL))
+        self.assertEqual(self.compute(path, content)["outcome"], OK)
 
     def test_a_broken_structure_is_not_a_failure(self) -> None:
         broken = fixture("pe_suspect.exe")[:100]
@@ -253,6 +281,13 @@ class EvidenceTests(_FileTestCase):
 
     def assert_agent_error(self, evidence: T1Evidence) -> None:
         self.assertEqual(evidence, T1Evidence(AGENT_ERROR, None, None, False))
+
+    def test_a_crowded_archive_over_the_memory_limit_is_an_agent_error(self) -> None:
+        # Citit întreg, directorul central cere peste 200 MiB. Limita ajunge
+        # pentru pornire și pentru fișier, deci memoria se termină în zipfile.
+        path = build("zip_intrari", 20 * _MIB, self.root).path
+        content = Path(path).read_bytes()
+        self.assert_agent_error(self.evidence(path, content, memory=120 * _MIB))
 
     def test_the_vector_comes_back_from_the_process(self) -> None:
         content = fixture("pe_suspect.exe")
