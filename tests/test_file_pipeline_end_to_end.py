@@ -329,6 +329,52 @@ class FilePipelineEndToEndTests(unittest.TestCase):
         self.assertEqual(real_path.name, "\ud800.exe")
         self.assertEqual(real_path.read_bytes(), content)
 
+    @unittest.skipUnless(os.name == "nt", "doar Windows permite surogate nepereche în nume")
+    def test_a_name_with_an_unpaired_surrogate_does_not_blind_the_directory(self) -> None:
+        """
+        watchdog decoda numele strict, pe firul care observă directorul. Un
+        singur fișier oprea firul, iar cel scris după el nu mai era raportat.
+
+        Se verifică și că observarea nu s-a întrerupt: același emitter, viu, și
+        niciun director pierdut. Altfel testul ar trece și dacă ciclul de
+        recuperare ar reporni observarea destul de repede.
+        """
+        outside = tempfile.TemporaryDirectory(prefix="edr-e2e-outside-", dir=self.watched_dir.parent)
+        self.addCleanup(outside.cleanup)
+        source = Path(outside.name) / "\ud801.exe"
+        source.write_bytes(b"redenumit")
+
+        self._start_monitor()
+        emitters = list(self.monitor.observer.emitters)  # type: ignore[union-attr]
+
+        (self.watched_dir / "\ud800.exe").write_bytes(b"scris-direct")
+        os.replace(source, self.watched_dir / "\ud801.exe")
+        subfolder = self.watched_dir / "\udfff"
+        subfolder.mkdir()
+        (subfolder / "obisnuit.exe").write_bytes(b"in-folder")
+        (self.watched_dir / "martor.exe").write_bytes(b"martor")
+
+        events = self._wait_for_events(4)
+
+        self.assertEqual(
+            {
+                os.path.relpath(event["file_path"], self.watched_dir): event.get("sha256")
+                for event in events
+            },
+            {
+                name: hashlib.sha256(content).hexdigest()
+                for name, content in {
+                    "<D800>.exe": b"scris-direct",
+                    "<D801>.exe": b"redenumit",
+                    "<DFFF>\\obisnuit.exe": b"in-folder",
+                    "martor.exe": b"martor",
+                }.items()
+            },
+        )
+        self.assertEqual(list(self.monitor.observer.emitters), emitters)  # type: ignore[union-attr]
+        self.assertTrue(all(emitter.is_alive() for emitter in emitters))
+        self.assertTrue(self.monitor.covers_all_directories())  # type: ignore[union-attr]
+
     def test_a_file_written_constantly_does_not_hide_the_others(self) -> None:
         """
         Un singur fișier scris des nu are voie să orbească agentul.

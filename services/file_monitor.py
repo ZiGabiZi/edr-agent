@@ -32,11 +32,12 @@ from services.settle_tracker import (
 
 DEFAULT_MONITORED_EXTENSIONS: FrozenSet[str] = frozenset()
 
-# Pe Windows, watchdog 7.1.0 primește patru corecturi: oprirea cititorului de
+# Pe Windows, watchdog 7.1.0 primește cinci corecturi: oprirea cititorului de
 # director, care se putea bloca; lista de schimbări cerute, fără data ultimului
 # acces, ca agentul să nu-și vadă propria citire; predarea schimbărilor când
-# sosesc, ca un fișier scris des să nu le amâne pe ale celorlalte; și semnalarea
-# notificărilor pierdute. Motivele: services/watchdog_compat.py.
+# sosesc, ca un fișier scris des să nu le amâne pe ale celorlalte; semnalarea
+# notificărilor pierdute; și citirea numelor care nu sunt UTF-16 valid, ca unul
+# singur să nu oprească observarea. Motivele: services/watchdog_compat.py.
 watchdog_compat.apply()
 
 # Cât de des verifică firul de eliberare dacă tracker-ul are fișiere gata de

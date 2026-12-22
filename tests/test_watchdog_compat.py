@@ -1,9 +1,10 @@
 """
 Corecturile peste watchdog 7.1.0 (services/watchdog_compat.py): oprirea
 cititorului, lista de schimbări cerute, fără data ultimului acces, predarea
-schimbărilor fără să aștepte liniștea și semnalarea notificărilor pierdute.
-Efectul lor pe lanțul real e verificat în tests/test_file_pipeline_end_to_end.py
-(a doua și a treia) și tests/test_monitoring_state.py (a patra).
+schimbărilor fără să aștepte liniștea, semnalarea notificărilor pierdute și
+citirea numelor care nu sunt UTF-16 valid. Efectul lor pe lanțul real e verificat
+în tests/test_file_pipeline_end_to_end.py (a doua, a treia și a cincea) și
+tests/test_monitoring_state.py (a patra).
 
 Cursa de la oprire e rară, deci nu se poate aștepta într-un test. Se reproduce
 determinist: prima anulare se pierde, exact ce se întâmplă când CancelIoEx
@@ -31,9 +32,9 @@ class WatchdogVersionTests(unittest.TestCase):
     def test_the_installed_watchdog_is_the_one_the_patch_was_checked_against(self) -> None:
         """
         Dacă pică: watchdog s-a schimbat. Verifică dacă winapi.DirectoryChangeReader
-        mai are cursa la oprire, dacă get_events() mai așteaptă liniștea și dacă
-        un buffer gol sau un fir cititor mort tot nu lasă nicio urmă,
-        actualizează sau scoate corecturile, apoi PATCHED_WATCHDOG_VERSION.
+        mai are cursa la oprire, dacă get_events() mai așteaptă liniștea, dacă un
+        buffer gol sau un fir cititor mort tot nu lasă nicio urmă și dacă
+        structurile din buffer sau decodarea numelor s-au schimbat, actualizează sau scoate corecturile, apoi PATCHED_WATCHDOG_VERSION.
         """
         self.assertEqual(VERSION_STRING, watchdog_compat.PATCHED_WATCHDOG_VERSION)
 
@@ -211,6 +212,57 @@ class ReaderDeliveryTests(unittest.TestCase):
         self.reader._buf_queue.put(self._buffer())
 
         self.assertEqual(len(self._get_events_in_background()), 1)
+
+    def _records(self, names: list, extended: bool) -> bytes:
+        """Un buffer ca al lui Windows: înregistrări aliniate la 8 octeți."""
+        structure = (
+            self.winapi.FileNotifyExtendedInformation
+            if extended
+            else self.winapi.FileNotifyInformation
+        )
+        name_offset = structure.FileName.offset
+        buffer = b""
+
+        for index, name in enumerate(names):
+            encoded = name.encode("utf-16-le", "surrogatepass")
+            size = name_offset + len(encoded)
+            padding = 0 if index == len(names) - 1 else -size % 8
+
+            record = structure()
+            record.Action = self.winapi.FILE_ACTION_MODIFIED
+            record.FileNameLength = len(encoded)
+            record.NextEntryOffset = 0 if index == len(names) - 1 else size + padding
+            if extended:
+                # Una da, una nu: schimbare de atribute.
+                record.LastChangeTime = index % 2
+            buffer += bytes(record)[:name_offset] + encoded + b"\0" * padding
+
+        return buffer
+
+    def test_a_name_that_is_not_valid_utf16_hides_nothing(self) -> None:
+        names = ["inainte.exe", "\ud800.exe", "dir\\\udfff", "\udc00\ud800", "dupa.exe"]
+        for extended in (True, False):
+            with self.subTest(extended=extended):
+                self.reader._buf_queue.put((self._records(names, extended), extended))
+                events = self._get_events_in_background()
+                self.assertEqual([event.src_path for event in events], names)
+
+    def test_valid_names_are_read_exactly_as_watchdog_reads_them(self) -> None:
+        names = ["a", "ș.exe", "dir\\\U0001f4c4.txt", "\ufeffcu-bom", "x" * 255]
+
+        extended = self._records(names, extended=True)
+        self.reader._buf_queue.put((extended, True))
+        self.assertEqual(
+            [(e.action, e.src_path, e.is_attrib) for e in self._get_events_in_background()],
+            self.winapi._parse_extended_event_buffer(extended),
+        )
+
+        plain = self._records(names, extended=False)
+        self.reader._buf_queue.put((plain, False))
+        self.assertEqual(
+            [(e.action, e.src_path) for e in self._get_events_in_background()],
+            self.winapi._parse_event_buffer(plain),
+        )
 
     def test_without_changes_it_returns_empty_after_the_timeout(self) -> None:
         started = time.monotonic()

@@ -2,9 +2,9 @@
 Corecturile locale peste watchdog, fixate pe versiunea din requirements.txt.
 =============================================================================
 
-Sunt patru: oprirea cititorului de director, lista de schimbări pe care o cere,
-momentul în care le predă și ce se întâmplă când le pierde. Toate privesc numai
-Windows.
+Sunt cinci: oprirea cititorului de director, lista de schimbări pe care o cere,
+momentul în care le predă, ce se întâmplă când le pierde și cum le citește
+numele. Toate privesc numai Windows.
 
 Prima corectură: oprirea cititorului
 ------------------------------------
@@ -106,9 +106,28 @@ Corectura are trei părți:
 Un buffer mai mare mută pragul, nu îl scoate. Fișierele pierdute nu se
 recuperează: ar cere o scanare a directorului, care nu există încă.
 
+A cincea corectură: un nume care nu e UTF-16 valid nu mai oprește observarea
+---------------------------------------------------------------------------
+Windows permite în numele fișierelor surogate nepereche (de exemplu U+D800).
+watchdog decodează numele strict, deci un asemenea nume ridică
+UnicodeDecodeError pe firul emitter-ului, iar firul moare. Directorul rămâne
+neobservat până la următorul ciclu de recuperare, iar ce apare între timp nu mai
+e raportat. Oricine poate scrie în zonă se putea ascunde așa: întâi un fișier cu
+un asemenea nume, apoi cel care contează.
+
+Măsurat pe 21 decembrie 2026, pe gazdă, cu FileMonitor real: după un fișier
+numit U+D800 urmat de .exe, directorul a fost neobservat circa 9 s, iar un fișier
+obișnuit scris la o secundă după el n-a mai fost raportat niciodată.
+
+Corectura citește înregistrările la fel ca watchdog, dar păstrează surogatele în
+nume, ca Python la listarea unui director, deci fișierul se poate deschide. Pe
+fir calea pleacă în forma codată (services/path_encoding.py). Parcurgerea merge
+din adresă în adresă; watchdog copia restul bufferului la fiecare înregistrare,
+ceea ce la unul plin, de 1 MiB, dura 838 ms în loc de 17 ms.
+
 De ce e fixată pe versiune
 --------------------------
-Prima, a treia și a patra corectură înlocuiesc metode interne, a doua o
+Corecturile înlocuiesc metode interne, în afară de a doua, care schimbă o
 constantă a modulului winapi, citită la fiecare apel de ReadDirectoryChangesExW.
 O altă versiune de watchdog poate avea alt cititor sau altă listă, deci se
 aplică numai versiunii verificate, iar tests/test_watchdog_compat.py pică la
@@ -119,7 +138,7 @@ import ctypes
 import os
 import queue
 from datetime import datetime, timezone
-from typing import Any, Optional, Tuple
+from typing import Any, Iterator, Optional, Tuple
 
 from watchdog.version import VERSION_STRING
 
@@ -262,6 +281,28 @@ def notification_overflows(emitter) -> Tuple[int, Optional[str]]:
     return getattr(reader, "_edr_overflows", (0, None))
 
 
+def _read_records(buffer: bytes, structure: Any) -> Iterator[Tuple[Any, str]]:
+    """
+    Înregistrările dintr-un buffer primit de la Windows, fiecare cu numele ei.
+
+    Înregistrarea e o vedere peste buffer, deci se folosește doar cât se
+    parcurge. Un surogat nepereche rămâne în nume așa cum l-a dat sistemul.
+    """
+    address = ctypes.cast(ctypes.c_char_p(buffer), ctypes.c_void_p).value or 0
+    end = address + len(buffer)
+
+    while address < end:
+        record = structure.from_address(address)
+        name = ctypes.string_at(
+            address + structure.FileName.offset, record.FileNameLength
+        )
+        yield record, name.decode("utf-16-le", "surrogatepass")
+
+        if record.NextEntryOffset <= 0:
+            return
+        address += record.NextEntryOffset
+
+
 def _get_events_without_waiting_for_silence(self, timeout) -> list:
     """
     Înlocuitorul lui winapi.DirectoryChangeReader.get_events().
@@ -290,12 +331,22 @@ def _get_events_without_waiting_for_silence(self, timeout) -> list:
             count, _ = getattr(self, "_edr_overflows", (0, None))
             self._edr_overflows = (count + 1, datetime.now(timezone.utc).isoformat())
             continue
-        if is_extended:
-            for action, src_path, is_attrib in winapi._parse_extended_event_buffer(buffer):
-                events.append(winapi.WinAPINativeEvent(action, src_path, is_attrib=is_attrib))
-        else:
-            for action, src_path in winapi._parse_event_buffer(buffer):
-                events.append(winapi.WinAPINativeEvent(action, src_path, is_attrib=False))
+
+        structure = (
+            winapi.FileNotifyExtendedInformation
+            if is_extended
+            else winapi.FileNotifyInformation
+        )
+        for record, src_path in _read_records(buffer, structure):
+            # Doar formatul extins are datele din care se deosebesc atributele.
+            is_attrib = (
+                is_extended
+                and record.Action == winapi.FILE_ACTION_MODIFIED
+                and record.LastChangeTime > record.LastModificationTime
+            )
+            events.append(
+                winapi.WinAPINativeEvent(record.Action, src_path, is_attrib=is_attrib)
+            )
 
     return winapi._drop_case_only_rename_deletions(events)
 
@@ -313,7 +364,7 @@ def content_notify_flags() -> int:
 
 def apply() -> bool:
     """
-    Aplică cele patru corecturi o singură dată. Întoarce True dacă sunt active.
+    Aplică cele cinci corecturi o singură dată. Întoarce True dacă sunt active.
 
     Pe alt sistem decât Windows cititorul nu există, deci nu e nimic de
     corectat. Pe altă versiune de watchdog nu se aplică nimic: testul de

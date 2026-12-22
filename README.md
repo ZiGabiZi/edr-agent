@@ -396,7 +396,10 @@ se predau când sosesc, iar liniștea se judecă pe fiecare fișier, cu plafon. 
 patra face vizibile două pierderi tăcute: notificările aruncate când se umple
 bufferul Windows și firul cititor mort, după care agentul nu mai vedea nimic,
 tot cu starea `active`. Amândouă dau acum `partial`, iar cititorul mort e
-înlocuit. Pe discurile locale bufferul e de 1 MiB în loc de 64.000 de octeți.
+înlocuit. Pe discurile locale bufferul e de 1 MiB în loc de 64.000 de octeți. A
+cincea privește numele care nu sunt UTF-16 valid, pe care Windows le permite: unul
+singur oprea observarea directorului circa 9 secunde, destul ca alt fișier să treacă
+nevăzut. Acum un asemenea fișier e raportat ca oricare altul.
 
 **`pdp/` e verificat și pe fișiere reale, nu doar pe ale lui.** Cititorul de
 `msi` e scris după implementarea Wine, pentru că formatul intern al tabelelor nu
