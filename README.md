@@ -24,7 +24,7 @@ Lucrare de licență.
 | Treaptă | Ce pleacă de pe endpoint | Ce poate decide serverul | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | extractorul [`pdp/`](pdp/) e implementat și testat; cererea de la server nu există încă |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | agentul știe să răspundă la o cerere, cod implementat și testat; canalul prin care serverul o trimite nu există încă |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta verificată de server | verdictul complet | proiectată |
 
@@ -51,8 +51,11 @@ Felul în care se măsoară costul fiecărei trepte e în
   divulgare, nu s-o estimeze.
 - **Declară treapta** la care s-a oprit fiecare eveniment și câți octeți de
   conținut a trimis.
-- **Calculează descrierea T1** a unui fișier ([`pdp/`](pdp/)), cu același cod pe
-  care îl rulează și serverul.
+- **Ține minte ce fișiere a raportat**, șapte zile, ca serverul să nu poată cere
+  mai târziu dovezi despre altceva.
+- **Știe să răspundă la o cerere T1**: verifică dacă are voie, recitește fișierul
+  și îi calculează descrierea ([`pdp/`](pdp/)), cu același cod pe care îl rulează
+  și serverul. Cererile încă nu ajung la el.
 
 ---
 
@@ -181,9 +184,11 @@ flux ar putea rămâne verde după o refactorizare care o rupe.
 
 ### Nu tăcea
 
-Nicio eroare de configurare sau de credențiale nu oprește procesul. Conflict de
-nume, cheie revocată, secret lipsă: toate produc reîncercare cu alarmă
-escaladată, nu oprire.
+Nicio eroare de credențiale nu oprește procesul. Conflict de nume, cheie
+revocată, secret lipsă: toate produc reîncercare cu alarmă escaladată, nu oprire.
+
+Excepția e un `config.json` greșit, care oprește pornirea, cu motivul în jurnal:
+agentul nu poate ghici ce directoare să supravegheze sau câtă divulgare e permisă.
 
 Motivul e operațional: o mașină care dispare din consolă nu se distinge de una
 oprită sau compromisă. Pentru un EDR, tăcerea totală e cel mai prost simptom
@@ -264,10 +269,60 @@ bit nedefinit.
 citi devine un steag în antetul vectorului, cu blocul numai zerouri; una tăiată
 se descrie cu ce s-a putut citi.
 
-**Stadiu.** Extractorul e complet și testat, dar agentul nu-l cheamă încă, iar
-canalul prin care serverul cere T1 nu există. Pe un PE semnat de 62 MiB,
-vectorul costă 3,25 s, din care 2,65 s numărarea octeților; costul real pe
-endpoint se măsoară când se leagă.
+---
+
+## Răspunsul la o cerere T1
+
+Serverul va putea cere descrierea unui fișier la mult timp după ce a fost raportat.
+Între timp fișierul poate fi șters, schimbat sau blocat, iar cererea însăși poate fi
+greșită. Agentul verifică pe rând și se oprește la prima problemă:
+
+| Verificarea | Dacă nu trece |
+|---|---|
+| cererea are forma corectă | niciun răspuns: nici identificatorul ei nu e de încredere |
+| agentul știe s-o servească | `unsupported` |
+| chiar el a raportat fișierul, cu amprenta cerută | `refused_unknown` |
+| `disclosure_max_tier` îi dă voie | `refused_policy` |
+| fișierul mai e la locul lui și se poate citi | `content_gone` sau `content_unreadable` |
+| conținutul e tot cel raportat | `content_changed` |
+| calculul se termină cu bine | `agent_error` |
+
+Abia apoi răspunde `ok`, cu vectorul și cu versiunea extractorului. Orice alt rezultat
+pleacă fără nimic din fișier. Regulile întregi sunt în
+[contracts/PROTOCOL.md](contracts/PROTOCOL.md) §6.3.
+
+**Serverul nu poate cere orice fișier.** O cerere numește evenimentul și amprenta, nu
+o cale. Agentul le caută în tabela lui de fișiere raportate, deci un server compromis
+nu poate cere documente pe care agentul nu le-a raportat niciodată.
+
+**Amprenta și vectorul ies din aceiași octeți.** Fișierul se citește o singură dată.
+Citit de două ori, s-ar putea schimba între citiri, iar vectorul ar descrie alt fișier.
+
+**Calculul rulează în alt proces.** Fișierul poate fi făcut anume ca să blocheze sau să
+umple memoria. Procesul are cel mult 512 MiB și 30 de secunde, o prioritate mai mică și
+moare odată cu agentul; dacă trece de o limită, agentul răspunde `agent_error` și merge
+mai departe. Rulează un singur calcul odată.
+
+**Un fișier blocat nu le ține pe loc pe celelalte.** Se încearcă de trei ori, la câte o
+secundă, iar între încercări sunt servite alte cereri.
+
+**Cât costă.** Măsurat pe o mașină virtuală cu două procesoare și 2 GiB de memorie, cu
+fișiere construite pentru probă:
+
+| Fișier de 200 MiB | Timp | Memorie |
+|---|---|---|
+| `msi` | 9,7 s | 229 MiB |
+| `zip` | 9,7 s | 229 MiB |
+| PE | 11,2 s | 429 MiB |
+| `html` | 41 s, peste termen | 429 MiB |
+
+Scripturile costă cel mai mult: unul de 20 MiB a durat 20 s, deci pe o asemenea mașină
+cele de peste circa 30 MiB ar primi `agent_error`. Treizeci de fișiere luate din
+Windows, cel mai mare de 48,4 MiB, au durat fiecare sub 4 secunde. Amprentarea, coada și heartbeat-ul nu au fost încetinite
+măsurabil. Se poate repeta cu `tools/masoara_t1.py` și `tools/masoara_impact_t1.py`.
+
+**Stadiu.** Codul e testat, dar agentul nu-l pornește încă: lipsește canalul prin care
+serverul trimite cererea și primește răspunsul.
 
 ---
 
@@ -316,7 +371,7 @@ citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
 
 ### Testele
 
-450 de teste, fără rețea și fără server:
+679 de teste, fără rețea și fără server:
 
 ```bash
 .venv\Scripts\python.exe -m unittest discover -s tests
@@ -339,7 +394,7 @@ Defender le ia drept malware.
 | `enrollment_secret` | secret comun de înrolare | da, la instalare; se șterge după prima folosire |
 | `agent_key` | cheia proprie, emisă de server | **nu** — stare locală, permisiuni restrânse |
 | `agent_id` | identitatea, derivată o dată și înghețată | **nu** |
-| `event_spool.db` | coada persistentă | **nu** |
+| `event_spool.db` | coada persistentă și tabela fișierelor raportate | **nu** |
 | `agent.log` | jurnal rotativ | **nu** |
 
 Împărțirea asta e ce face desfășurarea pe mai multe endpoint-uri posibilă dintr-o
@@ -434,8 +489,8 @@ cunoscută:
    observația că altfel un atacator ar putea folosi eșecul de autentificare ca
    mecanism de ștergere.
 
-3. **Un agent care nu tace niciodată.** Nicio stare de eroare nu oprește
-   colectarea locală; toate produc reîncercare cu escaladare vizibilă.
+3. **Un agent care nu tace niciodată.** Nicio eroare de server sau de
+   credențiale nu oprește colectarea locală; toate produc reîncercare cu escaladare vizibilă.
 
 4. **Escaladare pe durată, nu pe număr de încercări**, tocmai pentru că
    backoff-ul face contorul de încercări să nu mai descrie timpul.
@@ -466,8 +521,8 @@ scos T2. O [comparație](https://github.com/ZiGabiZi/edr-server/blob/main/measur
 a măsurat și varianta în care agentul ar rula regulile YARA; ele rămân pe server,
 ca un `nedetectat` să fie verificat, nu crezut. Rămân, în ordine:
 
-1. agentul care calculează vectorul la cerere și canalul prin care serverul îl
-   cere, într-o versiune nouă a contractului de fir;
+1. canalul prin care serverul cere vectorul și agentul îl trimite, într-o versiune
+   nouă a contractului de fir; calculul la cerere e gata;
 2. trimiterea fișierului întreg la T3, când T1 nu poate decide.
 
 Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere
