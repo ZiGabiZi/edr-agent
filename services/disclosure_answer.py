@@ -28,7 +28,12 @@ from services.config_loader import VALID_DISCLOSURE_MAX_TIERS
 from services.disclosure_request import TIERS, DisclosureRequest
 from services.event_spool import EventSpool, EventSpoolError
 from services.stop_signal import StopSignal
-from services.t1_evidence import AGENT_ERROR, compute_t1
+from services.t1_evidence import (
+    AGENT_ERROR,
+    MEMORY_LIMIT_BYTES,
+    TIMEOUT_SECONDS,
+    compute_t1,
+)
 
 
 UNSUPPORTED = "unsupported"
@@ -57,10 +62,10 @@ class DisclosureResponder:
         self,
         spool: EventSpool,
         max_tier: str,
-        memory_bytes: int,
-        timeout_seconds: float,
         stop_event: StopSignal,
         logger: logging.Logger,
+        memory_bytes: int = MEMORY_LIMIT_BYTES,
+        timeout_seconds: float = TIMEOUT_SECONDS,
     ):
         # Un plafon necunoscut nu are voie să devină tăcut unul mai permisiv.
         if max_tier not in VALID_DISCLOSURE_MAX_TIERS:

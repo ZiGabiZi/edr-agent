@@ -131,7 +131,7 @@ class Round:
             shutdown_budget_seconds=0,
         )
         worker = DisclosureWorker(
-            DisclosureResponder(self._spool, "T1", *self._limits, self._stop, LOGGER),
+            DisclosureResponder(self._spool, "T1", self._stop, LOGGER, *self._limits),
             self._answered,
             self._stop,
             LOGGER,

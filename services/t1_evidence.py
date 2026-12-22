@@ -45,6 +45,19 @@ CONTENT_CHANGED = "content_changed"
 CONTENT_UNREADABLE = "content_unreadable"
 AGENT_ERROR = "agent_error"
 
+# Cât primește un calcul, ales după tools/masoara_t1.py pe un endpoint cu două
+# procesoare și 2 GiB de memorie (22 decembrie 2026), cu fișiere de până la 200 MiB,
+# cele mai mari pe care agentul le amprentează:
+#   - memoria: un PE sau un html de 200 MiB cere 429 MiB. Pe mașină erau liberi circa
+#     900, deci limita îi lasă loc și restului;
+#   - timpul: un PE, un msi sau un zip de 200 MiB a durat cel mult 11 s, iar un script
+#     de 20 MiB, 20 s. Un calcul blocat ține pe loc celelalte cereri, deci termenul nu
+#     acoperă orice.
+# Primesc agent_error scripturile de peste circa 30 MiB, un html de 200 MiB (41 s) și
+# fișierele făcute anume să ceară memorie. Cel mai mare script din corpus are 5,3 MiB.
+MEMORY_LIMIT_BYTES = 512 * 1024 * 1024
+TIMEOUT_SECONDS = 30.0
+
 # contracts/PROTOCOL.md §2.1; aceeași valoare ca pdp.schema.MAX_VECTOR_BYTES.
 MAX_VECTOR_BYTES = 128
 

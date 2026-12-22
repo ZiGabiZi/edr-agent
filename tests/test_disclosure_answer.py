@@ -105,7 +105,7 @@ class _AnswerTestCase(unittest.TestCase):
 
     def responder(self, max_tier: str = "T1", spool: Any = None) -> DisclosureResponder:
         return DisclosureResponder(
-            spool or self.spool, max_tier, 400 * _MIB, 60, self.stop, self.logger
+            spool or self.spool, max_tier, self.stop, self.logger
         )
 
 
@@ -261,7 +261,7 @@ class ComputedTests(_AnswerTestCase):
             name: event[name]
             for name in ("client_event_id", "file_path", "sha256", "file_size")
         })
-        self.assertEqual(limits, [400 * _MIB, 60, self.stop, self.logger])
+        self.assertEqual(limits, [512 * _MIB, 30, self.stop, self.logger])
 
     def test_a_denied_access_is_passed_on_to_whoever_retries(self) -> None:
         event = self.report("a.txt", b"abc")

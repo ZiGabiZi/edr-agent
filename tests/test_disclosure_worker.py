@@ -46,8 +46,6 @@ from services.t1_evidence import (
 if sys.platform == "win32":
     import _winapi
 
-_MIB = 1024 * 1024
-
 
 def _request(event_id: str = "", sha256: str = "a" * 64) -> DisclosureRequest:
     return DisclosureRequest(
@@ -364,7 +362,7 @@ class ThreadTests(_WorkerTestCase):
         )
         try:
             worker = self.start(DisclosureResponder(
-                spool, "T1", 400 * _MIB, 60, self.stop, self.logger
+                spool, "T1", self.stop, self.logger
             ))
             worker.submit(locked)
             worker.submit(free)
