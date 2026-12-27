@@ -60,13 +60,17 @@ class AuthFailureAlarm:
         clock: Callable[[], float] = time.monotonic,
         subject: str = "authentication",
         remedy: str = "Check the agent key, the server key store and the clock.",
+        consequence: str = "This endpoint is effectively unmonitored server-side.",
     ):
         self.channel = channel
         # subject si remedy exista pentru ca aceeasi escaladare pe timp scurs
         # se aplica si altor refuzuri decat cele de autentificare — un conflict
         # de identitate, de pilda. Textul implicit reproduce exact mesajele de
         # dinaintea parametrilor, deci canalele existente raman neschimbate.
+        # consequence spune ce se pierde cat timp canalul e refuzat: la dovezi,
+        # de exemplu, evenimentele pot ajunge in continuare la server.
         self.subject = subject
+        self.consequence = consequence
         self.remedy = remedy
         self.first_alarm_seconds = float(first_alarm_seconds)
         self.repeat_alarm_seconds = float(repeat_alarm_seconds)
@@ -133,12 +137,12 @@ class AuthFailureAlarm:
                 self.logger.debug("Alarm detail provider failed.", exc_info=True)
 
         self.logger.critical(
-            "%s: %s has been failing for %.0f minutes (alarm #%d). This endpoint "
-            "is effectively unmonitored server-side. %s%s",
+            "%s: %s has been failing for %.0f minutes (alarm #%d). %s %s%s",
             self.channel,
             self.subject,
             elapsed / 60.0,
             self._alarms_raised,
+            self.consequence,
             self.remedy,
             detail,
         )

@@ -44,6 +44,14 @@ Politica de erori — cheia întregii corecturi:
         produce duplicate. Cazul se loghează la WARNING. Un 2xx care nu e JSON
         deloc rămâne TransportError simplu: nu confirmă livrarea.
 
+Răspunsurile la cererile de dovezi (contracts/PROTOCOL.md §6.4):
+    Pleacă pe același fir, înaintea fiecărui eveniment. Puse în spatele unei cozi
+    adunate într-o pană lungă, ar expira pe server. Firul unic înseamnă cel mult un
+    mesaj al lui pe drum.
+
+    Fiecare rută are pauza și alarma ei (services/delivery_route.py), deci cât una
+    așteaptă, cealaltă continuă.
+
 De ce eșecurile de autentificare NU golesc coada, nici măcar cu plafon:
     Criteriul de eliminare e „proprietate a mesajului". Un payload invalid e
     stricat oricând l-ai trimite; un 401 descrie relația agent–server la
@@ -59,7 +67,8 @@ De ce eșecurile de autentificare NU golesc coada, nici măcar cu plafon:
 
 import logging
 import threading
-from typing import Optional
+import time
+from typing import Callable, Optional
 
 from services.agent_credentials import AgentCredentials
 from services.auth_alarm import (
@@ -67,7 +76,7 @@ from services.auth_alarm import (
     DEFAULT_REPEAT_ALARM_SECONDS,
     AuthFailureAlarm,
 )
-from services.backoff import HeartbeatBackoffController
+from services.delivery_route import DeliveryRoute
 from services.event_spool import EventSpool, EventSpoolError
 from services.stop_signal import StopSignal
 from services.transport import (
@@ -76,7 +85,9 @@ from services.transport import (
     FatalTransportError,
     IdentityMismatchError,
     MalformedResponseError,
+    RequestGoneError,
     TransportError,
+    send_disclosure_answer,
     send_event,
 )
 
@@ -84,8 +95,10 @@ from services.transport import (
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_IDLE_POLL_SECONDS = 2.0
 
-_DISPATCH_BASE_DELAY_SECONDS = 5.0
-_DISPATCH_MAX_DELAY_SECONDS = 300.0
+_EVENTS_MAX_DELAY_SECONDS = 300.0
+# Serverul uită o cerere după 5 minute, deci o pauză la fel de lungă ar pierde
+# răspunsul chiar dacă ruta și-a revenit.
+_ANSWERS_MAX_DELAY_SECONDS = 60.0
 
 
 class EventDispatcher(threading.Thread):
@@ -109,6 +122,7 @@ class EventDispatcher(threading.Thread):
         credentials: Optional[AgentCredentials] = None,
         auth_alarm_first_seconds: float = DEFAULT_FIRST_ALARM_SECONDS,
         auth_alarm_repeat_seconds: float = DEFAULT_REPEAT_ALARM_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
     ):
         super().__init__(name="edr-event-dispatcher", daemon=True)
 
@@ -126,18 +140,34 @@ class EventDispatcher(threading.Thread):
         self.credentials = credentials
 
         self._wakeup = threading.Event()
-        self._backoff = HeartbeatBackoffController(
-            agent_id=agent_id,
-            base_delay=_DISPATCH_BASE_DELAY_SECONDS,
-            max_delay=_DISPATCH_MAX_DELAY_SECONDS,
-            logger=self.logger,
-            channel="Event delivery",
+        self._events = DeliveryRoute(
+            "Event delivery",
+            agent_id,
+            _EVENTS_MAX_DELAY_SECONDS,
+            AuthFailureAlarm(
+                channel="Event delivery",
+                first_alarm_seconds=auth_alarm_first_seconds,
+                repeat_alarm_seconds=auth_alarm_repeat_seconds,
+                logger=self.logger,
+                clock=clock,
+            ),
+            self.logger,
+            clock,
         )
-        self._auth_alarm = AuthFailureAlarm(
-            channel="Event delivery",
-            first_alarm_seconds=auth_alarm_first_seconds,
-            repeat_alarm_seconds=auth_alarm_repeat_seconds,
-            logger=self.logger,
+        self._answers = DeliveryRoute(
+            "Evidence delivery",
+            agent_id,
+            _ANSWERS_MAX_DELAY_SECONDS,
+            AuthFailureAlarm(
+                channel="Evidence delivery",
+                first_alarm_seconds=auth_alarm_first_seconds,
+                repeat_alarm_seconds=auth_alarm_repeat_seconds,
+                logger=self.logger,
+                clock=clock,
+                consequence="Evidence requests from the server go unanswered.",
+            ),
+            self.logger,
+            clock,
         )
 
     @property
@@ -145,7 +175,7 @@ class EventDispatcher(threading.Thread):
         """Cheia curentă, citită la fiecare cerere. Vezi nota din __init__."""
         return self.credentials.agent_key if self.credentials is not None else None
 
-    def _reload_credentials(self) -> None:
+    def _reload_credentials(self, route: DeliveryRoute) -> None:
         """
         Recitește credențialele după un refuz, ca reîncercarea să poată reuși.
 
@@ -159,8 +189,9 @@ class EventDispatcher(threading.Thread):
 
         if self.credentials.refresh_from_disk():
             self.logger.warning(
-                "Event delivery: credentials changed on disk and were picked up; "
-                "the next delivery attempt will use them."
+                "%s: credentials changed on disk and were picked up; "
+                "the next delivery attempt will use them.",
+                route.name,
             )
 
     def _describe_backlog(self) -> str:
@@ -215,9 +246,13 @@ class EventDispatcher(threading.Thread):
         Trimite un lot de evenimente în ordinea cozii (FIFO).
 
         Returnează numărul de evenimente livrate cu succes. La prima eroare
-        temporară se oprește lotul și se așteaptă conform backoff-ului —
-        ordinea evenimentelor este astfel păstrată.
+        temporară se oprește lotul, iar evenimentele își așteaptă reîncercarea —
+        ordinea lor este astfel păstrată. Răspunsurile pleacă și în acest timp.
         """
+        self._dispatch_answers()
+        if not self._events.is_due():
+            return 0
+
         batch = self.spool.peek_batch(self.batch_size)
         if not batch:
             return 0
@@ -225,6 +260,7 @@ class EventDispatcher(threading.Thread):
         sent_count = 0
 
         for row_id, event_payload in batch:
+            self._dispatch_answers()
             if self.stop_event.is_set():
                 break
 
@@ -256,52 +292,13 @@ class EventDispatcher(threading.Thread):
 
                 self.spool.mark_sent(row_id)
                 sent_count += 1
-                self._backoff.record_success()
-                self._auth_alarm.record_success()
+                self._events.succeeded()
                 self.logger.info(
                     "Dispatched spooled event id=%d (%s). Server response: %s",
                     row_id,
                     event_payload.get("event_type", "unknown"),
                     response,
                 )
-
-            except AuthenticationError as error:
-                # Coada rămâne intactă. Se oprește lotul: următorul eveniment ar
-                # fi trimis cu aceeași credențială respinsă, deci ar produce
-                # doar încă un 401 și încă o linie de log.
-                self._reload_credentials()
-                self._auth_alarm.record_failure(str(error), self._describe_backlog)
-                self.spool.record_attempt(row_id)
-                self._sleep_backoff(self._backoff.record_failure())
-                break
-
-            except IdentityMismatchError as error:
-                # ERROR de la prima apariție: spre deosebire de 401, nu există
-                # scenariu în care așteptarea repară singură problema. Coada
-                # rămâne totuși intactă — evenimentele aparțin acestei mașini,
-                # doar cheia e a alteia.
-                self._reload_credentials()
-                self._auth_alarm.record_failure(
-                    str(error),
-                    self._describe_backlog,
-                    attempt_level=logging.ERROR,
-                )
-                self.spool.record_attempt(row_id)
-                self._sleep_backoff(self._backoff.record_failure())
-                break
-
-            except AgentNotRegisteredError as error:
-                # Serverul nu (mai) cunoaște agentul — stare temporară.
-                # Evenimentele rămân în coadă până la re-înregistrarea
-                # făcută de bucla de heartbeat.
-                self.logger.warning(
-                    "Server does not recognize this agent (%s). "
-                    "Events remain spooled until re-registration completes.",
-                    error,
-                )
-                self.spool.record_attempt(row_id)
-                self._sleep_backoff(self._backoff.record_failure())
-                break
 
             except FatalTransportError as error:
                 # Respins definitiv (ex: 422 payload invalid). Eliminăm DOAR
@@ -316,33 +313,86 @@ class EventDispatcher(threading.Thread):
                 )
 
             except TransportError as error:
-                self.logger.warning(
-                    "Could not dispatch spooled event id=%d: %s",
-                    row_id,
-                    error,
+                # Coada rămâne intactă și lotul se oprește: următorul eveniment
+                # ar pleca în aceleași condiții, deci ar produce doar încă un eșec.
+                self._handle_temporary_failure(
+                    self._events, error, f"spooled event id={row_id}"
                 )
                 self.spool.record_attempt(row_id)
-                self._sleep_backoff(self._backoff.record_failure())
                 break
 
         return sent_count
+
+    def _dispatch_answers(self) -> None:
+        """
+        Trimite răspunsurile la cererile de dovezi, în ordine.
+
+        După un eșec temporar răspunsul rămâne în coadă, primul la rând.
+        """
+        while self._answers.is_due() and not self.stop_event.is_set():
+            queued = self.spool.next_answer()
+            if queued is None:
+                break
+
+            row_id, payload = queued
+            label = (
+                f"answer to disclosure request {payload.get('request_id')} "
+                f"({payload.get('outcome')})"
+            )
+            try:
+                send_disclosure_answer(
+                    self.server_url, payload, agent_key=self.agent_key
+                )
+            except (MalformedResponseError, RequestGoneError) as error:
+                # Încheiat în ambele cazuri: un 2xx confirmă primirea oricum ar
+                # arăta corpul, iar la 410 nu mai așteaptă nimeni răspunsul.
+                self.spool.finish_answer(row_id)
+                self.logger.warning("Finished the %s: %s", label, error)
+            except FatalTransportError as error:
+                self.spool.finish_answer(row_id)
+                self.logger.error("The %s was rejected and dropped: %s", label, error)
+                continue
+            except TransportError as error:
+                self._handle_temporary_failure(self._answers, error, label)
+                break
+            else:
+                self.spool.finish_answer(row_id)
+                self.logger.info("Delivered the %s", label)
+
+            self._answers.succeeded()
+
+    def _handle_temporary_failure(
+        self, route: DeliveryRoute, error: TransportError, message: str
+    ) -> None:
+        """Un eșec după care mesajul rămâne în coadă, iar ruta lui așteaptă."""
+        backlog = self._describe_backlog if route is self._events else None
+
+        if isinstance(error, AuthenticationError):
+            self._reload_credentials(route)
+            route.refused_identity(error, detail_provider=backlog)
+        elif isinstance(error, IdentityMismatchError):
+            # ERROR de la prima apariție: spre deosebire de 401, nu există
+            # scenariu în care așteptarea repară singură problema. Mesajele
+            # aparțin totuși acestei mașini, doar cheia e a alteia.
+            self._reload_credentials(route)
+            route.refused_identity(error, logging.ERROR, backlog)
+        elif isinstance(error, AgentNotRegisteredError):
+            # Bucla de heartbeat reînregistrează agentul.
+            self.logger.warning(
+                "Server does not recognize this agent (%s). The %s stays queued "
+                "until re-registration completes.",
+                error,
+                message,
+            )
+        else:
+            self.logger.warning("Could not dispatch %s: %s", message, error)
+
+        route.failed()
 
     def _wait(self, timeout: float) -> None:
         """Așteaptă, dar se trezește imediat la wake() sau stop()."""
         self._wakeup.wait(timeout=timeout)
         self._wakeup.clear()
-
-    def _sleep_backoff(self, timeout: float) -> None:
-        """
-        Așteaptă backoff-ul după un eșec de transport.
-
-        Spre deosebire de _wait(), NU este întreruptă de wake(): un eveniment de
-        fișier nou nu schimbă faptul că serverul e indisponibil, deci nu trebuie
-        să scurteze backoff-ul — altfel s-ar anula tocmai protecția anti-retry-storm.
-        Rămâne responsivă doar la oprire, prin stop_event (setat în finally înainte
-        de dispatcher.stop()).
-        """
-        self.stop_event.wait(timeout=timeout)
 
     def _safe_pending_count(self) -> int:
         try:

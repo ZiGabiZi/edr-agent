@@ -50,6 +50,7 @@ from services.transport import (
     IdentityConflictError,
     IdentityMismatchError,
     MalformedResponseError,
+    RequestGoneError,
     TransportError,
     handle_response,
 )
@@ -95,6 +96,10 @@ class FakeSpool:
     def peek_batch(self, limit: int) -> List[Tuple[int, Dict[str, Any]]]:
         return self._rows[:limit]
 
+    def next_answer(self) -> None:
+        """Fără răspunsuri: testele de aici privesc doar evenimentele."""
+        return None
+
     def mark_dispatch_started(self, row_id: int) -> None:
         pass
 
@@ -124,7 +129,9 @@ class FakeClock:
         self.now += seconds
 
 
-def _make_dispatcher(spool: FakeSpool, stop_event: Any) -> EventDispatcher:
+def _make_dispatcher(
+    spool: FakeSpool, stop_event: Any, **options: Any
+) -> EventDispatcher:
     logger = logging.getLogger("test-dispatcher")
     logger.addHandler(logging.NullHandler())
 
@@ -134,6 +141,7 @@ def _make_dispatcher(spool: FakeSpool, stop_event: Any) -> EventDispatcher:
         agent_id="endpoint-01",
         stop_event=stop_event,
         logger=logger,
+        **options,
     )
 
 
@@ -195,6 +203,12 @@ class ErrorClassificationTests(unittest.TestCase):
         """
         with self.assertRaises(FatalTransportError):
             handle_response(_response(422))
+
+    def test_410_is_final_but_has_its_own_name(self) -> None:
+        """Mesajul nu se retrimite, dar apelantul poate vedea că nu era greșit."""
+        with self.assertRaises(RequestGoneError):
+            handle_response(_response(410))
+        self.assertTrue(issubclass(RequestGoneError, FatalTransportError))
 
     def test_5xx_stays_temporary(self) -> None:
         with self.assertRaises(TransportError) as raised:
@@ -461,7 +475,8 @@ class DispatcherQueueTests(unittest.TestCase):
         # Fără trip_after_waits: testul are nevoie de DOUĂ loturi consecutive,
         # iar un semnal de oprire declanșat de așteptarea de backoff a primului
         # ar face ca al doilea să iasă înainte de prima încercare.
-        dispatcher = _make_dispatcher(spool, FakeStopEvent())
+        now = [0.0]
+        dispatcher = _make_dispatcher(spool, FakeStopEvent(), clock=lambda: now[0])
         dispatcher.credentials = credentials
 
         used: List[Optional[str]] = []
@@ -476,6 +491,7 @@ class DispatcherQueueTests(unittest.TestCase):
 
         with patch("services.event_dispatcher.send_event", refuse_then_accept):
             dispatcher._dispatch_batch()
+            now[0] += 300.0
             dispatched = dispatcher._dispatch_batch()
 
         self.assertEqual(used, [None, "cheia-corecta"])
@@ -1018,14 +1034,19 @@ class BackoffChannelNamingTests(unittest.TestCase):
 
         self.assertEqual(channels, ["Heartbeat"])
 
-    def test_the_dispatcher_names_its_channel(self) -> None:
+    def test_the_dispatcher_names_its_channels(self) -> None:
         """
         Garda de traseu: un canal nou adăugat fără nume ar redeveni „Heartbeat"
         tăcut, iar jurnalul ar minți din nou fără ca nimic să pice.
         """
         dispatcher = _make_dispatcher(FakeSpool([]), FakeStopEvent())
 
-        self.assertEqual(dispatcher._backoff.channel, "Event delivery")
+        for route, name in (
+            (dispatcher._events, "Event delivery"),
+            (dispatcher._answers, "Evidence delivery"),
+        ):
+            self.assertEqual(route._backoff.channel, name)
+            self.assertEqual(route._alarm.channel, name)
 
 
 class RegistrationConflictTests(unittest.TestCase):

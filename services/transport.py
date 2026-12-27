@@ -11,6 +11,7 @@ from services.wire_ledger import (
     CHANNEL_CONTROL,
     CHANNEL_ENROLLMENT,
     CHANNEL_EVENTS,
+    CHANNEL_EVIDENCE,
     WireLedger,
     WireLedgerSnapshot,
     get_wire_ledger,
@@ -108,6 +109,17 @@ class FatalTransportError(TransportError):
     401, 403 și 409 NU mai intră aici, deși sunt 4xx. Primele două descriu
     relația agent-server, al treilea descrie o coliziune de nume; niciunul nu
     descrie mesajul, deci niciunul nu justifică aruncarea lui.
+    """
+    pass
+
+
+class RequestGoneError(FatalTransportError):
+    """
+    Serverul nu mai așteaptă mesajul (HTTP 410).
+
+    Apare la răspunsul dat unei cereri de dovezi expirate, anulate sau
+    necunoscute. Mesajul nu are nimic greșit, deci nu e o eroare de semnalat, dar
+    nici retrimis nu are rost: de aceea rămâne în familia celor definitive.
     """
     pass
 
@@ -403,6 +415,7 @@ def handle_response(response: Response) -> Dict[str, Any]:
         403 -> IdentityMismatchError   — identitate acceptată, acțiune refuzată
         404 -> AgentNotRegisteredError — agent pierdut de server, recuperabil
         409 -> IdentityConflictError   — numele e al altei mașini
+        410 -> RequestGoneError        — serverul nu mai așteaptă mesajul
         alt 4xx (fără 408/429) -> FatalTransportError — mesajul e stricat
         restul -> TransportError       — temporar (rețea, 5xx, throttling)
     """
@@ -432,6 +445,11 @@ def handle_response(response: Response) -> Dict[str, Any]:
         if response.status_code == 404:
             raise AgentNotRegisteredError(
                 f"Agent not recognized by server (HTTP 404): {error_detail}"
+            ) from error
+
+        if response.status_code == 410:
+            raise RequestGoneError(
+                f"The server no longer expects this message (HTTP 410): {error_detail}"
             ) from error
 
         if 400 <= response.status_code < 500 and response.status_code not in (408, 429):
@@ -636,6 +654,34 @@ def send_event(
         channel=CHANNEL_EVENTS,
         headers=build_auth_headers(agent_key),
     )
+
+def send_disclosure_answer(
+    server_url: str,
+    answer_payload: Dict[str, Any],
+    agent_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Trimite răspunsul la o cerere de dovezi.
+
+    Apelează:
+    POST /api/disclosures
+
+    Aici 409 nu înseamnă că numele e al altei mașini, ci că răspunsul e deja
+    primit (contracts/PROTOCOL.md §6.4). Traducerea stă în funcția aceasta, nu în
+    handle_response(), fiindcă depinde de rută: fără ea, un răspuns primit deja ar
+    fi retrimis la nesfârșit.
+    """
+    try:
+        return post_request(
+            server_url,
+            "/api/disclosures",
+            answer_payload,
+            channel=CHANNEL_EVIDENCE,
+            headers=build_auth_headers(agent_key),
+        )
+    except IdentityConflictError:
+        return {}
+
 
 def send_heartbeat(
         server_url: str,

@@ -1072,9 +1072,7 @@ class DispatcherStatesTests(_ReportedTestCase):
             stop_event=threading.Event(),
             logger=self.logger,
         )
-        with patch("services.event_dispatcher.send_event", send), patch.object(
-            dispatcher, "_sleep_backoff"
-        ):
+        with patch("services.event_dispatcher.send_event", send):
             dispatcher._dispatch_batch()
 
     def test_each_answer_leads_to_its_state(self) -> None:

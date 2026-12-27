@@ -43,8 +43,17 @@ from typing import Dict, Mapping
 CHANNEL_EVENTS = "events"
 CHANNEL_CONTROL = "control"
 CHANNEL_ENROLLMENT = "enrollment"
+# Dovezile fără conținut cresc cu numărul de fișiere despre care întreabă
+# serverul, nu cu toate cele raportate. Sunt divulgare, ca evenimentele, dar au
+# linia lor, ca să se vadă cât costă (contracts/PROTOCOL.md §6.8).
+CHANNEL_EVIDENCE = "evidence"
 
-VALID_CHANNELS = (CHANNEL_EVENTS, CHANNEL_CONTROL, CHANNEL_ENROLLMENT)
+VALID_CHANNELS = (
+    CHANNEL_EVENTS,
+    CHANNEL_CONTROL,
+    CHANNEL_ENROLLMENT,
+    CHANNEL_EVIDENCE,
+)
 
 
 @dataclass(frozen=True)
@@ -187,7 +196,7 @@ class WireLedger:
         Canalul necunoscut ridică ValueError, nu creează tăcut o găleată nouă.
         Motivul: canalul e ales de programator dintr-o mulțime închisă, nu vine
         din date, deci o valoare nouă e un bug de cod, nu o stare de rulare. Un
-        al patrulea canal apărut dintr-o greșeală de tastare ar rupe podeaua din
+        canal în plus apărut dintr-o greșeală de tastare ar rupe podeaua din
         §1.4 fără ca nimeni să observe — heartbeat-urile s-ar amesteca în
         divulgare, iar asimptota ar fi calculată greșit.
 
