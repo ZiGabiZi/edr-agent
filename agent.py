@@ -24,6 +24,7 @@ from services.disclosure_worker import DisclosureWorker
 from services.event_dispatcher import EventDispatcher
 from services.event_spool import EventSpool, EventSpoolError
 from services.file_monitor import FileMonitor, FileMonitorError
+from services.heartbeat_pace import HeartbeatPace
 from services.incarnation import process_instance_id
 from services.backoff import HeartbeatBackoffController
 from services.config_loader import ConfigError, load_config
@@ -788,6 +789,7 @@ def heartbeat_loop(
     monitoring_state: Callable[[], str] = _monitoring_not_wired,
     monitoring_delivered: Callable[[str], None] = _no_monitoring_acknowledgement,
     receive_disclosure_requests: Callable[[Any], None] = _disclosures_not_wired,
+    pace: Optional[HeartbeatPace] = None,
 ) -> None:
     """
     Rulează bucla principală a agentului cu exponential backoff și sleep responsiv.
@@ -801,11 +803,16 @@ def heartbeat_loop(
     receive_disclosure_requests primește lista cererilor de dovezi, neverificată.
     Doar le pune la rând, deci nu întârzie heartbeat-ul.
 
+    pace ține pauza normală, pe care alt fir o poate grăbi când serverul are o
+    cerere. Fără el, pauza e mereu întreagă.
+
     Diferența față de implementarea anterioară cu time.sleep():
         stop_event.wait(timeout=N) are semantică identică cu time.sleep(N) în
         condiții normale, dar se trezește *imediat* dacă stop_event este setat
         (Ctrl+C sau SIGTERM). Agentul devine astfel responsiv la comenzi de
-        oprire chiar și în mijlocul unui delay de 300 de secunde.
+        oprire chiar și în mijlocul unui delay de 300 de secunde. Pauza normală
+        așteaptă și o grăbire, deci acolo oprirea cerută de alt fir se vede în
+        cel mult jumătate de secundă; Ctrl+C o întrerupe tot imediat.
 
     Comportament în stare normală:
         Agentul trimite un heartbeat la fiecare heartbeat_interval_seconds
@@ -827,6 +834,8 @@ def heartbeat_loop(
     )
 
     current_interval = heartbeat_interval_seconds
+    if pace is None:
+        pace = HeartbeatPace(stop_event)
 
     """
         Contor de secvență per proces: pornește de la 1 la fiecare lansare a agentului
@@ -873,6 +882,7 @@ def heartbeat_loop(
             heartbeat_payload = build_heartbeat_payload(
                 config, heartbeat_sequence, monitoring
             )
+            pace.starting()
             response = send_heartbeat(
                 server_url,
                 config["agent_id"],
@@ -956,7 +966,7 @@ def heartbeat_loop(
                 )
 
             backoff.record_success()
-            stop_event.wait(timeout=current_interval)
+            pace.wait(current_interval)
 
         except (AuthenticationError, IdentityMismatchError) as error:
             # Bucla NU se oprește, deși înainte se oprea: 401/403 intrau în
@@ -1009,7 +1019,7 @@ def heartbeat_loop(
                 "Re-registration succeeded. Resuming normal heartbeat cadence in %.1fs.",
                 current_interval,
             )
-            stop_event.wait(timeout=current_interval)
+            pace.wait(current_interval)
 
         except TransportError as error:
             logger.error(f"Heartbeat transport error: {error}")
@@ -1122,6 +1132,7 @@ def run_agent() -> None:
     registered = False
 
     stop_event = threading.Event()
+    pace = HeartbeatPace(stop_event)
 
     def request_shutdown(signum=None, frame=None) -> None:
         logger.info("Shutdown signal received. Stopping agent gracefully...")
@@ -1179,6 +1190,7 @@ def run_agent() -> None:
                 credentials=credentials,
                 auth_alarm_first_seconds=alarm_settings.first_alarm_seconds,
                 auth_alarm_repeat_seconds=alarm_settings.repeat_alarm_seconds,
+                on_request_pending=pace.hurry,
             )
             event_spool.enqueue(startup_event_payload)
             event_dispatcher.start()
@@ -1224,6 +1236,7 @@ def run_agent() -> None:
                     file_monitor, state
                 ),
                 receive_disclosure_requests=receive_disclosure_requests,
+                pace=pace,
             )
 
 

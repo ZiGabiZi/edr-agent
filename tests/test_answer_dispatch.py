@@ -88,7 +88,9 @@ class _AnswerDispatchTestCase(unittest.TestCase):
             stop_event=self.stop_event,
             logger=self.logger,
             clock=lambda: self.now,
+            on_request_pending=lambda: self.hurried.append(self.server.paths()[-1]),
         )
+        self.hurried: List[str] = []
         self.now = 1_000.0
 
         self.server = _Server()
@@ -537,6 +539,60 @@ class SeparateAlarmsTests(_AnswerDispatchTestCase):
         self.server.received.clear()
         self.dispatch()
         self.assertEqual(self.server.paths(), ["events"])
+
+
+class NextActionTests(_AnswerDispatchTestCase):
+    def test_each_route_announces_a_pending_request(self) -> None:
+        for route, add in (
+            ("events", self.add_event),
+            ("disclosures", self.add_answer),
+        ):
+            with self.subTest(route):
+                self.hurried.clear()
+                self.break_route(route, (200, '{"next_action": "request_pending"}'))
+                add()
+                self.dispatch()
+                self.assertEqual(self.hurried, [route])
+                self.repair_route(route)
+
+    def test_any_other_answer_asks_for_nothing(self) -> None:
+        """Primul caz e serverul mai vechi, fără câmpul acesta."""
+        for body in (
+            '{"status": "ok"}',
+            "{}",
+            '{"next_action": "none"}',
+            '{"next_action": null}',
+            '{"next_action": true}',
+            '{"next_action": 1}',
+            '{"next_action": ""}',
+            '{"next_action": "REQUEST_PENDING"}',
+            '{"next_action": "ceva nou"}',
+            '{"next_action": ["request_pending"]}',
+            '{"next_action": {"request_pending": true}}',
+            '["request_pending"]',
+            '"request_pending"',
+        ):
+            with self.subTest(body=body):
+                self.break_route("events", (200, body))
+                self.break_route("disclosures", (200, body))
+                self.add_event()
+                self.add_answer()
+                self.dispatch()
+                self.assertEqual(self.spool.pending_count(), 0)
+                self.assertIsNone(self.spool.next_answer())
+        self.assertEqual(self.hurried, [])
+
+    def test_only_a_success_can_announce_a_request(self) -> None:
+        for status in (400, 401, 404, 409, 410, 422, 500):
+            with self.subTest(status=status):
+                self.now += 300.0
+                reply = (status, '{"next_action": "request_pending"}')
+                self.break_route("events", reply)
+                self.break_route("disclosures", reply)
+                self.add_event()
+                self.add_answer()
+                self.dispatch()
+        self.assertEqual(self.hurried, [])
 
 
 class WhatLeavesTests(_AnswerDispatchTestCase):

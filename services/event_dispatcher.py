@@ -52,6 +52,11 @@ Răspunsurile la cererile de dovezi (contracts/PROTOCOL.md §6.4):
     Fiecare rută are pauza și alarma ei (services/delivery_route.py), deci cât una
     așteaptă, cealaltă continuă.
 
+Din corpul unui răspuns se citește doar next_action (§6.6):
+    `request_pending` înseamnă că serverul are o cerere pentru agent, iar ea vine
+    prin heartbeat. Dispatcher-ul doar anunță. Orice altceva, inclusiv lipsa
+    câmpului la un server mai vechi, nu cere nimic.
+
 De ce eșecurile de autentificare NU golesc coada, nici măcar cu plafon:
     Criteriul de eliminare e „proprietate a mesajului". Un payload invalid e
     stricat oricând l-ai trimite; un 401 descrie relația agent–server la
@@ -68,7 +73,7 @@ De ce eșecurile de autentificare NU golesc coada, nici măcar cu plafon:
 import logging
 import threading
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
 from services.agent_credentials import AgentCredentials
 from services.auth_alarm import (
@@ -94,6 +99,8 @@ from services.transport import (
 
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_IDLE_POLL_SECONDS = 2.0
+
+_REQUEST_PENDING = "request_pending"
 
 _EVENTS_MAX_DELAY_SECONDS = 300.0
 # Serverul uită o cerere după 5 minute, deci o pauză la fel de lungă ar pierde
@@ -123,6 +130,7 @@ class EventDispatcher(threading.Thread):
         auth_alarm_first_seconds: float = DEFAULT_FIRST_ALARM_SECONDS,
         auth_alarm_repeat_seconds: float = DEFAULT_REPEAT_ALARM_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        on_request_pending: Callable[[], None] = lambda: None,
     ):
         super().__init__(name="edr-event-dispatcher", daemon=True)
 
@@ -132,6 +140,7 @@ class EventDispatcher(threading.Thread):
         self.logger = logger or logging.getLogger(__name__)
         self.batch_size = batch_size
         self.idle_poll_seconds = idle_poll_seconds
+        self._on_request_pending = on_request_pending
 
         # Obiectul, nu valoarea: cheia poate fi reemisă în timpul rulării (o
         # reînrolare declanșată de directiva 'reregister'), iar dispatcher-ul
@@ -299,6 +308,7 @@ class EventDispatcher(threading.Thread):
                     event_payload.get("event_type", "unknown"),
                     response,
                 )
+                self._follow_next_action(response)
 
             except FatalTransportError as error:
                 # Respins definitiv (ex: 422 payload invalid). Eliminăm DOAR
@@ -340,7 +350,7 @@ class EventDispatcher(threading.Thread):
                 f"({payload.get('outcome')})"
             )
             try:
-                send_disclosure_answer(
+                response = send_disclosure_answer(
                     self.server_url, payload, agent_key=self.agent_key
                 )
             except (MalformedResponseError, RequestGoneError) as error:
@@ -358,8 +368,13 @@ class EventDispatcher(threading.Thread):
             else:
                 self.spool.finish_answer(row_id)
                 self.logger.info("Delivered the %s", label)
+                self._follow_next_action(response)
 
             self._answers.succeeded()
+
+    def _follow_next_action(self, response: Optional[Dict[str, Any]]) -> None:
+        if response and response.get("next_action") == _REQUEST_PENDING:
+            self._on_request_pending()
 
     def _handle_temporary_failure(
         self, route: DeliveryRoute, error: TransportError, message: str

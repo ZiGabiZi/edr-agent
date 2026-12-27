@@ -337,6 +337,7 @@ class _Server:
     def __init__(self) -> None:
         self.received: Dict[str, List[Dict[str, Any]]] = {}
         self.disclosure_status = 200
+        self.next_action: Callable[[str], str] = lambda route: "none"
         self.listed: Callable[[], Any] = lambda: []
         self.on_heartbeat: Callable[[], None] = lambda: None
 
@@ -347,7 +348,9 @@ class _Server:
         route = url.rsplit("/", 1)[1]
         self.received.setdefault(route, []).append(json.loads(data))
         if route == "disclosures":
-            return self._reply(self.disclosure_status, {"next_action": "none"})
+            return self._reply(
+                self.disclosure_status, {"next_action": self.next_action(route)}
+            )
         if route == "heartbeat":
             self.on_heartbeat()
             return self._reply(200, {
@@ -355,7 +358,9 @@ class _Server:
                 "directive": {"action": "none"},
                 "disclosure_requests": self.listed(),
             })
-        return self._reply(200, {"status": "ok"})
+        return self._reply(
+            200, {"status": "ok", "next_action": self.next_action(route)}
+        )
 
     def _reply(self, status: int, body: Any) -> requests.Response:
         response = requests.Response()
@@ -403,6 +408,7 @@ class RunAgentTests(unittest.TestCase):
         done: Callable[[], bool],
         max_tier: str = "T1",
         start_monitoring: Any = None,
+        interval: float = 0.05,
         **replaced: Any,
     ) -> None:
         """Agentul întreg, până când `done` e adevărat la un heartbeat."""
@@ -422,7 +428,7 @@ class RunAgentTests(unittest.TestCase):
             "agent_id": "endpoint-01",
             "agent_version": "1.0.0",
             "server_url": "http://server",
-            "heartbeat_interval_seconds": 0.05,
+            "heartbeat_interval_seconds": interval,
             "monitored_directories": [str(self.root)],
             "recursive_monitoring": True,
             "disclosure_max_tier": max_tier,
@@ -496,6 +502,37 @@ class RunAgentTests(unittest.TestCase):
             start_monitoring=lambda config, callback: None,
         )
         self.assertEqual([a["outcome"] for a in self.server.answers], ["ok"])
+
+    def test_a_pending_request_brings_the_heartbeat_forward(self) -> None:
+        """
+        La un interval de un minut, doar grăbirea îl poate duce la capăt: întâi de
+        la răspunsul la un eveniment, apoi de la răspunsul la prima dovadă.
+        """
+        second = {**self.request, "request_id": str(uuid4())}
+        report: List[Callable[[], None]] = []
+
+        def listed() -> List[Dict[str, Any]]:
+            # Fișierul apare abia după primul heartbeat, care deci nu-l poate cere.
+            if self.heartbeats() == 1:
+                report[0]()
+                return []
+            return [second] if self.server.answers else self.once_reported()
+
+        def next_action(route: str) -> str:
+            waiting = len(self.server.answers) < 2 and self.once_reported()
+            return "request_pending" if waiting else "none"
+
+        self.server.listed = listed
+        self.server.next_action = next_action
+        with patch("services.heartbeat_pace.MIN_GAP_SECONDS", 0.05):
+            self.run_agent(
+                lambda: self.heartbeats() == 3,
+                start_monitoring=lambda config, callback: report.append(
+                    lambda: self.report_the_file(config, callback)
+                ),
+                interval=60,
+            )
+        self.assertEqual(self.server.answers[0]["request_id"], self.request["request_id"])
 
     def test_the_configured_ceiling_is_the_one_used(self) -> None:
         self.run_agent(lambda: bool(self.server.answers), max_tier="T0")

@@ -28,6 +28,7 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 import agent
+from services.heartbeat_pace import HeartbeatPace
 from services.incarnation import process_instance_id
 from services.transport import TransportError, AgentNotRegisteredError, handle_response
 from tests.test_api_authentication import _raw_response
@@ -408,6 +409,18 @@ class _RecordingStopEvent(threading.Event):
         return super().wait(0)
 
 
+class _RecordingPace(HeartbeatPace):
+    """
+    Pauza normală, cerută tot semnalului de oprire.
+
+    Așa, pauzele normale și cele de după o eroare ajung în aceeași listă, în
+    ordinea în care le-a cerut bucla.
+    """
+
+    def wait(self, interval: float) -> None:
+        self._stop_event.wait(timeout=interval)
+
+
 class HeartbeatResponseContractTests(unittest.TestCase):
     """
     Direcția inversă a contractului: ce *citește* agentul din răspuns.
@@ -463,6 +476,7 @@ class HeartbeatResponseContractTests(unittest.TestCase):
                 system_info={},
                 heartbeat_interval_seconds=5,
                 stop_event=stop_event,
+                pace=_RecordingPace(stop_event),
             )
 
         self.assertEqual(
@@ -509,6 +523,7 @@ class HeartbeatResponseContractTests(unittest.TestCase):
                         system_info={},
                         heartbeat_interval_seconds=local_interval,
                         stop_event=stop_event,
+                        pace=_RecordingPace(stop_event),
                     )
 
                 self.assertEqual(
@@ -592,6 +607,7 @@ class HeartbeatLoopReregistrationTests(unittest.TestCase):
                 system_info={},
                 heartbeat_interval_seconds=self.NORMAL_INTERVAL,
                 stop_event=stop_event,
+                pace=_RecordingPace(stop_event),
             )
 
         return stop_event.wait_timeouts[recovery_wait["index"]]
@@ -701,6 +717,7 @@ class HeartbeatMalformedResponseTests(unittest.TestCase):
                 system_info={},
                 heartbeat_interval_seconds=self.NORMAL_INTERVAL,
                 stop_event=stop_event,
+                pace=_RecordingPace(stop_event),
             )
 
         self.assertEqual(
@@ -749,6 +766,7 @@ class HeartbeatMalformedResponseTests(unittest.TestCase):
                         system_info={},
                         heartbeat_interval_seconds=self.NORMAL_INTERVAL,
                         stop_event=stop_event,
+                        pace=_RecordingPace(stop_event),
                     )
 
                 reregister.assert_not_called()

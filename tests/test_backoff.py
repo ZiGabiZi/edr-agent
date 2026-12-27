@@ -15,6 +15,7 @@ from unittest.mock import patch
 import agent
 from services.backoff import HeartbeatBackoffController, compute_backoff_delay
 from services.transport import TransportError
+from tests.test_heartbeat_payload import _RecordingPace
 
 
 _HOUR = 3600.0
@@ -121,7 +122,14 @@ class LongOutageTests(unittest.TestCase):
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
         with patch("agent.send_heartbeat", send):
-            agent.heartbeat_loop(config, "http://server", {}, 10, stop_event)
+            agent.heartbeat_loop(
+                config,
+                "http://server",
+                {},
+                10,
+                stop_event,
+                pace=_RecordingPace(stop_event),
+            )
 
         self.assertGreater(len(failures), 1_024)
         self.assertLessEqual(answered_at[0], 96 * _HOUR + 300)
