@@ -973,8 +973,22 @@ Hotărât pe 22 decembrie 2026:
 
 **Răspunsurile pleacă pe firul evenimentelor, înaintea lor.** Agentul verifică coada
 de răspunsuri înaintea fiecărui eveniment. După o pană lungă, un răspuns pus în
-spatele evenimentelor adunate ar expira. Un singur fir înseamnă un singur backoff și
-același număr de mesaje aflate simultan pe drum (`METRICS.md` §7.3).
+spatele evenimentelor adunate ar expira. Un singur fir înseamnă același număr de
+mesaje aflate simultan pe drum (`METRICS.md` §7.3).
+
+**Fiecare rută își așteaptă singură reîncercarea** (27 decembrie 2026). După un eșec
+temporar, agentul notează când mai are voie să încerce pe ruta aceea și continuă cu
+cealaltă. Până atunci regula era un singur backoff pentru ambele, deci o defecțiune
+doar pe ruta dovezilor putea ține pe loc evenimentele aproape 5 minute.
+
+- **Pauza dovezilor e de cel mult 60 de secunde,** a evenimentelor de cel mult 300. O
+  cerere expiră în 5 minute (§5.4), deci o pauză la fel de lungă ar pierde răspunsul
+  chiar dacă ruta și-a revenit.
+- **Alarma de autentificare e separată pe rută.** Altfel, un eveniment acceptat ar
+  anunța drept rezolvat un refuz care continuă la dovezi.
+- **Costul:** cu tot serverul căzut, un răspuns netrimis se reîncearcă de mai multe ori
+  decât un eveniment, cam o dată pe minut. O rută care nu răspunde deloc ține firul cât
+  termenul unei cereri HTTP, la fiecare încercare.
 
 ### 6.5 Plafonul agentului
 
