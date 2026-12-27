@@ -51,6 +51,7 @@ Relevanță pentru medii air-gapped:
 
 import hashlib
 import logging
+import math
 import random
 import time
 from dataclasses import dataclass, field
@@ -126,7 +127,12 @@ def compute_backoff_delay(
         Numărul de secunde de așteptare, cu jitter hibrid aplicat.
     """
     # Pasul 1: Backoff exponențial, plafonat la max_delay
-    raw_delay = base_delay * (multiplier ** consecutive_failures)
+    try:
+        raw_delay = base_delay * (multiplier ** consecutive_failures)
+    except OverflowError:
+        # 2¹⁰²⁴ nu mai încape într-un float. Într-o pană de câteva zile se ajunge
+        # acolo, iar o excepție ar opri firul care așteaptă revenirea serverului.
+        raw_delay = math.inf
     adjusted_max_delay = max_delay / (1.0 + jitter_ratio)
     capped_delay = min(adjusted_max_delay, raw_delay)
 
