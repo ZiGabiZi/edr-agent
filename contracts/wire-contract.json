@@ -1,5 +1,5 @@
 {
-  "contract_version": 12,
+  "contract_version": 13,
   "title": "Contractul de fir EDR (agent <-> server)",
   "why": [
     "O cheie pe care schema serverului nu o declara nu ajunge niciodata in store: Pydantic o arunca la validare, agentul primeste 200 OK, iar campul ramane None. Serverul o logheaza acum cu numele ei (app/schemas/wire.py::WireModel), deci greseala nu mai e complet tacuta — dar logul apare abia cand un payload gresit ajunge efectiv la server, intr-o rulare reala. Contractul muta descoperirea mai devreme: la commit, in repo-ul care a gresit, ca esec de suita, inainte ca payload-ul sa fie trimis vreodata.",
@@ -66,7 +66,7 @@
       "direction": "server -> agent",
       "transport": "POST /api/events",
       "server_model": "app/schemas/event.py::EventCreateResponse",
-      "agent_consumer": "services/event_dispatcher.py::EventDispatcher si agent.py::run_agent — ambele doar logheaza raspunsul intreg; niciun camp nu e citit inca",
+      "agent_consumer": "services/event_dispatcher.py::EventDispatcher — citeste doar next_action (v13); agent.py::run_agent doar logheaza raspunsul",
       "required": [
         "message",
         "event",
@@ -79,7 +79,7 @@
         "benign",
         "safe"
       ],
-      "notes": "Prima declarare a directiei descendente a rutei de evenimente. Pana la v6, POST /api/events intorcea un dictionar construit in ruta: next_action era un camp de fir pe care niciun contract nu-l cunostea, iar app/schemas/event.py::EventResponse exista ca model dar nu era folosit de nimeni. Pe directia server -> agent nu exista echivalent de WireModel: agentul citeste raspunsul cu dict.get() si doar il logheaza, deci un camp redenumit pe server nu produce nicio eroare, ci un None ignorat — aceeasi gaura descrisa la heartbeat_response, doar ca acolo exista macar un contract deasupra. Directia s-a declarat la v6, inainte sa poarte ceva, pentru ca un canal care capata primul mecanism vizibil al protocolului inaintea contractului e un canal in care redenumirea se descopera in celalalt repo, peste luni. De atunci evenimentul intors poarta dispozitia de treapta (P2.3, event_reputation) si prevalenta (P2.4, event_prevalence). Adoptarea modelului nu a schimbat niciun octet de pe fir: campurile lui repeta cheile si ordinea dictionarului de dinainte. next_action ramane 'none' si ramane o DIRECTIVA — ce trebuie facut; dispozitia e ce se stie la adancimea T0. Confundate, ar exista doua mecanisme de decizie in acelasi raspuns, iar banda de incertitudine (L2.7) ar fi contrazisa de un camp care nu-i apartine. Banda minima (P2.6) decide deja la T0 daca un eveniment s-ar inchide sau ar escalada, dar decizia sta in depozitul serverului (tabelul event_band), nu in acest raspuns: agentul nu poate inca executa o escaladare, deci next_action ramane 'none', iar contractul nu se schimba (contracts/METRICS.md, sectiunea 3.7). Campurile interzise nu sunt curatenie: 'verdict' e interzis pentru ca ce produce T0 e o dispozitie de treapta, nu o judecata finala — verdictele imuabile, legate de continut, cu cheia (sha256, versiune_ruleset, treapta_de_dovada), sunt Etapa 3, iar numele ocupat aici le-ar cere o redenumire pe fir. 'clean', 'benign' si 'safe' sunt interzise pentru ca CORPUS.md 5.4 nu permite ca apartenenta la RDS sa produca verdictul curat: enumul refuzat in depozit (decizia R1) s-ar intoarce astfel pe fir, in loc de in tabel. Lista de aici acopera numele campurilor de prim nivel ale acestui model; interdictia peste valori si peste chei imbricate e un test-garda pe forma, adaugat la P2.3, in stilul lui test_event_model_never_carries_file_content."
+      "notes": "Prima declarare a directiei descendente a rutei de evenimente. Pana la v6, POST /api/events intorcea un dictionar construit in ruta: next_action era un camp de fir pe care niciun contract nu-l cunostea, iar app/schemas/event.py::EventResponse exista ca model dar nu era folosit de nimeni. Pe directia server -> agent nu exista echivalent de WireModel: agentul citeste raspunsul cu dict.get(), deci un camp redenumit pe server nu produce nicio eroare, ci un None ignorat — aceeasi gaura descrisa la heartbeat_response, doar ca acolo exista macar un contract deasupra. Directia s-a declarat la v6, inainte sa poarte ceva, pentru ca un canal care capata primul mecanism vizibil al protocolului inaintea contractului e un canal in care redenumirea se descopera in celalalt repo, peste luni. De atunci evenimentul intors poarta dispozitia de treapta (P2.3, event_reputation) si prevalenta (P2.4, event_prevalence). Adoptarea modelului nu a schimbat niciun octet de pe fir: campurile lui repeta cheile si ordinea dictionarului de dinainte. next_action e o DIRECTIVA — ce trebuie facut; dispozitia e ce se stie la adancimea T0. Confundate, ar exista doua mecanisme de decizie in acelasi raspuns, iar banda de incertitudine (L2.7) ar fi contrazisa de un camp care nu-i apartine. next_action are un vocabular inchis, din v13: 'none' si 'request_pending' (serverul are o cerere de dovezi care ajunge la agent cu heartbeat-ul urmator, deci agentul il trimite fara sa astepte intervalul; contracts/PROTOCOL.md 6.6). Orice alta valoare inseamna pentru agent 'none'. Banda minima (P2.6) decide deja la T0 daca un eveniment s-ar inchide sau ar escalada, dar decizia sta in depozitul serverului (tabelul event_band), nu in acest raspuns: 'request_pending' spune doar ca exista o cerere de luat, nu de ce (contracts/METRICS.md, sectiunea 3.7). Campurile interzise nu sunt curatenie: 'verdict' e interzis pentru ca ce produce T0 e o dispozitie de treapta, nu o judecata finala — verdictele imuabile, legate de continut, cu cheia (sha256, versiune_ruleset, treapta_de_dovada), sunt Etapa 3, iar numele ocupat aici le-ar cere o redenumire pe fir. 'clean', 'benign' si 'safe' sunt interzise pentru ca CORPUS.md 5.4 nu permite ca apartenenta la RDS sa produca verdictul curat: enumul refuzat in depozit (decizia R1) s-ar intoarce astfel pe fir, in loc de in tabel. Lista de aici acopera numele campurilor de prim nivel ale acestui model; interdictia peste valori si peste chei imbricate e un test-garda pe forma, adaugat la P2.3, in stilul lui test_event_model_never_carries_file_content."
     },
     "heartbeat_request": {
       "direction": "agent -> server",
@@ -114,10 +114,11 @@
         "missed_heartbeats",
         "failed_attempts",
         "silence_seconds",
-        "continuity_lost"
+        "continuity_lost",
+        "disclosure_requests"
       ],
       "forbidden": [],
-      "notes": "Directia inversa e singura ramasa complet tacuta: agentul citeste raspunsul cu dict.get(), deci un camp redenumit pe server nu produce nicio eroare, ci doar un None ignorat. Pe directia agent -> server, WireModel logheaza macar cheia necunoscuta; aici nu exista echivalent, pentru ca agentul nu valideaza raspunsul cu nimic. Concret, daca next_heartbeat_seconds se redenumeste, agentul ramane pe intervalul local pentru totdeauna, iar cadenta dictata central inceteaza sa functioneze fara ca cineva sa observe."
+      "notes": "disclosure_requests (v13) e lista cererilor de dovezi deschise ale agentului, fiecare de forma disclosure_request; goala cand nu e niciuna. Serverul o repeta la fiecare heartbeat pana vine raspunsul sau cererea expira, deci un raspuns pierdut nu pierde cererea, iar agentul ignora cererile pe care le are deja, dupa request_id. Cel mult 8 deschise pe agent (contracts/PROTOCOL.md 5.4); limita formei ramane 16 (6.1). Un agent de dinainte de v13 ignora campul, iar cererile lui expira. Directia inversa e singura ramasa complet tacuta: agentul citeste raspunsul cu dict.get(), deci un camp redenumit pe server nu produce nicio eroare, ci doar un None ignorat. Pe directia agent -> server, WireModel logheaza macar cheia necunoscuta; aici nu exista echivalent, pentru ca agentul nu valideaza raspunsul cu nimic. Concret, daca next_heartbeat_seconds se redenumeste, agentul ramane pe intervalul local pentru totdeauna, iar cadenta dictata central inceteaza sa functioneze fara ca cineva sa observe."
     },
     "heartbeat_directive": {
       "direction": "server -> agent",
@@ -234,6 +235,64 @@
         "safe"
       ],
       "notes": "Evenimentul stocat, asa cum pleaca inapoi spre agent, imbricat in event_create_response.event. Nu mosteneste WireModel, si nu e o scapare: pe directia asta serverul e EMITENTUL, iar un camp in plus e o alegere a noastra, nu o surpriza venita de pe retea. run_id a fost ADAUGAT la v6, nu inventat atunci: ruta il trimitea de la 1.4.2 incoace, iar modelul, cat timp era cod mort, nu-l declara. Un model de raspuns FILTREAZA, nu completeaza, deci adoptarea lui fara run_id ar fi sters campul de pe fir exact in commit-ul care promitea ca nu schimba nimic. Pazit de test_event_contract.py::test_event_response_declares_every_stored_field, care compara in ambele directii cheile evenimentului stocat cu campurile modelului. Ordinea campurilor repeta dictionarul din event_service::create_event, cu event_id la urma ca in event_store::_row_to_event: ordinea cheilor nu schimba nicio cifra, dar schimba diff-ul oricarui raspuns comparat cu unul vechi. Aceleasi campuri interzise ca la event_create_response, din acelasi motiv, plus unul propriu: dispozitia de la P2.3 se persista LANGA eveniment, deci poate ateriza chiar aici, iar o garda statica pusa doar pe plic ar rata exact nivelul pe care ajunge campul."
+    },
+    "disclosure_request": {
+      "direction": "server -> agent",
+      "transport": "element al listei heartbeat_response.disclosure_requests",
+      "server_model": "app/schemas/disclosure.py::DisclosureRequest",
+      "agent_consumer": "services/disclosure_request.py::read_request",
+      "required": [
+        "request_id",
+        "tier",
+        "sha256",
+        "client_event_id"
+      ],
+      "optional": [
+        "confirmation"
+      ],
+      "forbidden": [
+        "file_path",
+        "path"
+      ],
+      "notes": "Cererea prin care serverul ii cere agentului dovada unui continut pe care el l-a raportat (contracts/PROTOCOL.md 6.1). Calea e interzisa, nu doar absenta: cererea numeste un eveniment si o amprenta, iar agentul gaseste singur fisierul in tabela lui. O cale venita de la server ar face din canal o primitiva de exfiltrare (6.7). request_id si client_event_id sunt UUID-uri in forma canonica, cu litere mici; sha256 are 64 de cifre hexazecimale mici. Fiecare incercare, la alt agent sau la acelasi, are alt request_id. tier: la v13 serverul cere doar 'T1'; 'T3' vine la v14, iar un agent v13 ii raspunde 'unsupported'. confirmation e true doar cand dovada confirma verdictul obtinut de la alt agent (5.2); pentru agent cererea e aceeasi. Campul regions din 6.1 nu e declarat aici: tine de T2, scoasa din scara implicita. Agentul il recunoaste totusi si raspunde 'unsupported'."
+    },
+    "disclosure_answer": {
+      "direction": "agent -> server",
+      "transport": "POST /api/disclosures",
+      "server_model": "app/schemas/disclosure.py::DisclosureAnswer",
+      "agent_builder": "services/disclosure_answer.py::build_answer_payload",
+      "required": [
+        "agent_id",
+        "request_id",
+        "outcome"
+      ],
+      "optional": [
+        "vector",
+        "extractor_version"
+      ],
+      "forbidden": [
+        "file_path",
+        "path",
+        "sha256"
+      ],
+      "notes": "Raspunsul la o cerere (contracts/PROTOCOL.md 6.3). outcome e un vocabular inchis: 'ok', 'content_gone', 'content_changed', 'content_unreadable', 'refused_unknown', 'refused_policy', 'unsupported', 'agent_error'. vector (base64, cel mult 128 de octeti dupa decodare) si extractor_version (6.3.1) apar doar la 'ok', si atunci amandoua. Regula nu e impusa de schema, ci de serviciul care primeste raspunsul: un refuz al schemei ar da 422 inainte ca serverul sa stie ce cerere sa inchida, iar continutul ar astepta degeaba expirarea (6.4). Calea si amprenta sunt interzise: serverul le stie din cerere, iar o a doua copie ar putea-o contrazice. Coduri: 200 primit, 409 deja primit, 410 cerere expirata, necunoscuta sau a altui agent, 422 raspuns gresit. 409 nu are aici sensul de la inregistrare."
+    },
+    "disclosure_answer_response": {
+      "direction": "server -> agent",
+      "transport": "POST /api/disclosures",
+      "server_model": "app/schemas/disclosure.py::DisclosureAnswerResponse",
+      "agent_consumer": "services/event_dispatcher.py::EventDispatcher",
+      "required": [
+        "next_action"
+      ],
+      "optional": [],
+      "forbidden": [
+        "verdict",
+        "clean",
+        "benign",
+        "safe"
+      ],
+      "notes": "Corpul raspunsului 200. next_action are acelasi vocabular ca la event_create_response: 'request_pending' cand serverul mai are cereri pentru agentul acesta. Fara el, dupa primele cereri agentul ar astepta degeaba heartbeat-ul obisnuit. Verdictul e interzis pe fir: agentul nu are ce face cu el, iar un agent compromis ar afla ce dovada inchide un fisier."
     }
   }
 }

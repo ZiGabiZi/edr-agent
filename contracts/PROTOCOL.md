@@ -15,16 +15,13 @@ calificare trimite la o secțiune a **acestui** document; o secțiune din alt
 contract se scrie calificat, `METRICS.md §4.1`; o secțiune a lucrării poartă
 prefixul `L`.
 
-**Stadiul** (21 decembrie 2026). Regulile au fost hotărâte pe hârtie, înainte
+**Stadiul** (22 decembrie 2026). Regulile au fost hotărâte pe hârtie, înainte
 de orice cod.
 
 - **Livrate pe fir:** T0 și banda minimă de la T0 (`METRICS.md` §3.5–§3.7).
-- **Scrise, dar nefolosite încă între agent și server:** extractorul vectorului
-  T1 (`pdp/`, identic în ambele repo-uri) și motorul
-  (`edr-server/app/analysis/`).
-- **Doar definite aici:** drumul treptelor T1 și T3, mașina de stări și canalul
-  de escaladare. Contractul de fir rămâne v12 până la prima lor implementare
-  (§6.9).
+- **Pe fir, din v13:** cererea T1, răspunsul la ea și confirmarea unui verdict T1
+  (§6.9). Ce parte din cod e deja scrisă spun README-urile celor două repo-uri.
+- **Doar definită aici:** treapta T3, care vine la v14.
 - **Scoasă din scara implicită:** T2, după testul offline (§2.4). Regulile ei
   rămân scrise, dar nu se implementează.
 
@@ -44,7 +41,7 @@ nimic.
 | dispoziția de la T0 | ce spun sursele externe despre amprentă? | `known_malicious`, `known_software`, `both_axes`, `unknown`, `reputation_unavailable` | livrat (`METRICS.md` §3.5) |
 | banda de la T0 | se închide aici sau urcă? | `close_verdict` (§5.2), `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat fără `close_verdict` (`METRICS.md` §3.7) |
 | starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
-| verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; motorul nu e legat încă de fluxul serverului |
+| verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; pe fluxul serverului, la T1, din v13 |
 | categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic`, `fără referință` | definit (`METRICS.md` §4.2) |
 
 ---
@@ -507,7 +504,7 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | Starea | Înțeles |
 |---|---|
 | `dispus_T0` | banda de la T0 a decis |
-| `cerut_Tk` | o cerere pentru treapta `k` e în zbor |
+| `cerut_Tk` | o cerere pentru treapta `k` e în zbor sau așteaptă să plece (§5.3, §5.4) |
 | `notat_Tk` | dovada treptei `k` a sosit și intervalul e recalculat |
 | `inchis` | verdict, cu treapta la care s-a obținut |
 | `esuat` | cererea curentă a eșuat (agent offline, expirare, `content_gone`, `content_changed`, `content_unreadable`, `refused_unknown`, `refused_policy`, `unsupported`, `agent_error`) |
@@ -521,17 +518,19 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | `dispus_T0`, din `hold` | `inchis` sau `cerut_Tk` | depozitul de reputație răspunde din nou (§5.8) |
 | `cerut_Tk` | `notat_Tk` | dovada a sosit |
 | `cerut_Tk` | `esuat` | eșec al agentului întrebat |
-| `esuat` | `cerut_Tk` | mai există un agent care a raportat amprenta |
+| `esuat` | `cerut_Tk` | mai există un agent care poate fi întrebat (§5.3) |
 | `esuat` | `nedecis_tehnic` | nu mai există niciunul și niciunul n-a răspuns `refused_policy` |
 | `esuat` | `nedecis_sub_politica` | nu mai există niciunul și cel puțin unul a răspuns `refused_policy` |
 | `notat_T3` | `nedecis_tehnic` | scanarea YARA n-a reușit, iar structura singură nu atinge `θ` (§3.2) |
 | `nedecis_tehnic`, din lipsa dovezii | `cerut_Tk` | un agent nou raportează amprenta (§5.8) |
 | `nedecis_sub_politica`, din refuzul agenților | `cerut_Tk` | un agent care n-a fost întrebat raportează amprenta (§5.8) |
 | `inchis` din T1 sau T2 | `cerut_T3` | a doua dovadă o contrazice pe prima (§5.2) |
+| `inchis` din T1 sau T2 | `nedecis_sub_politica` | la fel, dar plafonul serverului nu permite T3 |
 | `inchis` doar de reputație | `cerut_Tk` | o vedere nouă pe care banda o trimite la analiză (§5.8) |
 | `notat_Tk` | `inchis` | intervalul nu mai traversează pragul (§4.1) |
 | `notat_Tk` | `cerut_Tk` | o treaptă următoare utilă (§4.4) |
 | `notat_Tk` | `nedecis_sub_politica` | plafonul serverului e atins |
+| `nedecis_sub_politica`, din plafonul serverului | `cerut_Tk` | plafonul serverului urcă și permite treapta următoare (§5.5) |
 
 **Abținerea** din criteriul 5 e doar `nedecis_sub_politica`. Eșecurile tehnice
 au categoria lor (`METRICS.md` §4.2) și nu se adună la abțineri.
@@ -624,16 +623,68 @@ Dintre agenții care au raportat amprenta (registrul de prevalență,
 `METRICS.md` §3.6), pe cel online cu vederea cea mai recentă. La eșec, pe
 următorul, în ordinea recenței.
 
+Precizat pe 22 decembrie 2026, înaintea codului:
+
+| Agentul | Ce face serverul |
+|---|---|
+| oprit (90 de secunde fără heartbeat) | îl întreabă pe următorul. Dacă nu are pe cine, conținutul așteaptă, iar cererea pleacă din nou când agentul revine |
+| a răspuns că nu poate sau a refuzat | nu-l mai întreabă pentru aceeași raportare |
+| e pornit, dar a lăsat cererea să expire (§5.4) | la fel. Un agent v12, care ignoră cererile, ajunge aici |
+| a raportat conținutul acum mai mult de 7 zile | nu-l întreabă: agentul nu mai ține minte evenimentul (§6.2) |
+
+- **Oprit nu înseamnă inexistent.** Un fișier văzut o singură dată, pe o mașină
+  oprită peste noapte, ar rămâne altfel nedecis până îl raportează din nou cineva.
+- **Când nu mai e nimeni de întrebat sau de așteptat,** conținutul trece în
+  `nedecis_tehnic` sau `nedecis_sub_politica`, după §5.1. Costul declarat: poate
+  aștepta până la 7 zile.
+- **Cele 7 zile se numără din `received_at`,** pe ceasul serverului. Un
+  `refused_unknown` nu mai vine deci din retenție decât la limită, așa că
+  avertismentul lui (§6.3) merită citit.
+- **Fiecare încercare are alt `request_id`.** Un răspuns la încercarea veche
+  primește 410 (§6.4).
+- **După o repornire a serverului** registrul agenților e gol. Tăcerea fiecăruia se
+  numără de la pornire, ca nimeni să nu pară oprit înainte să fi avut timp să
+  trimită un heartbeat.
+
 ### 5.4 Expirarea
 
 O cerere expiră după un număr fix de intervale de heartbeat, declarat în
-politică (de exemplu 3). Expirarea e eșec al agentului întrebat, nu abținere.
+politică. Expirarea e eșec al agentului întrebat, nu abținere.
+
+Hotărât pe 22 decembrie 2026:
+
+- **Un agent are cel mult 8 cereri deschise.** Restul conținuturilor așteaptă pe
+  server. Așteptarea nu e eșec: la o copiere mare de fișiere, cele peste plafon ar
+  pica altfel doar fiindcă au sosit deodată.
+- **O cerere expiră după 30 de intervale,** adică 5 minute la cadența de 10
+  secunde. Agentul servește cererile pe rând, iar un calcul poate dura 30 de
+  secunde (§7), deci 8 cereri pot cere 4 minute. Exemplul de dinainte, 3 intervale,
+  era cât un singur calcul.
+- **Timpul curge de la prima trimitere** a cererii într-un răspuns la heartbeat, nu
+  de când a fost creată: așteptarea de pe server nu e vina agentului.
+- **Un agent oprit eșuează la 90 de secunde de tăcere,** fără să se aștepte
+  expirarea.
+
+Costul declarat: un agent pornit, care nu răspunde, ține un conținut pe loc până la
+5 minute.
 
 ### 5.5 Plafonul de divulgare
 
 Treapta maximă permisă de politică: `T1` sau `T3`, una pe toată politica. `T2` ar
 avea sens doar dacă treapta revine pe scară (§2).
 Un plafon pe director rămâne extensie (§10).
+
+**La v13 plafonul e `T1`** (hotărât pe 22 decembrie 2026), fiindcă T3 nu există
+încă. Ce nu se decide la T1 devine `nedecis_sub_politica`, iar vectorul se
+păstrează.
+
+- **Când plafonul urcă la `T3`,** conținuturile oprite de el se redeschid: serverul
+  cere direct T3, fără alt T1. O vedere nouă nu e necesară. Cererile intră în
+  aceeași așteptare ca restul (§5.4).
+- **De ce nu rămân „în lucru":** nimeni nu lucrează la ele, iar celelalte mașini cu
+  același fișier ar aștepta o cerere care nu există (§5.8).
+- **Costul declarat:** la o rulare cu plafonul `T1`, toate se numără la abțineri,
+  deci criteriul 5 (`METRICS.md` §3.7) nu se judecă pe ea.
 
 ### 5.6 Ce se stochează
 
@@ -643,7 +694,8 @@ cheia de la §3.6. O singură cerere în zbor pe conținut (§3.7) e impusă de 
 doar de cod: doi agenți care îl raportează în aceeași secundă produc o singură
 cerere; celelalte vederi primesc `inherit` (§5.8). Pentru regiuni se păstrează
 și amprentele lor, calculate la primire, cât timp există verdictul: confirmarea
-unui verdict T2 (§5.2) se face pe ele, nu pe regiunile însele.
+unui verdict T2 (§5.2) se face pe ele, nu pe regiunile însele. Lângă fiecare
+răspuns se păstrează și mărimea corpului cu care a venit (`METRICS.md` §7.5).
 
 ### 5.7 Un ruleset nou
 
@@ -666,14 +718,15 @@ face de fapt depinde de starea amprentei:
 | verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict` (§5.2) |
 | verdict din T1 sau T2, de la un singur alt agent, fără confirmare în lucru | i se cere și acestui agent, ca a doua dovadă, dovada treptei care a decis: vectorul T1, iar la un verdict T2 și amprentele regiunilor (§5.2) |
 | verdict din T1 sau T2, de la un singur alt agent, cu confirmarea în lucru | `inherit`: vederea așteaptă confirmarea |
-| `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă |
+| `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă, cât plafonul nu urcă (§5.5) |
 | `nedecis_sub_politica`, din refuzul agenților | se escaladează doar dacă agentul acesta n-a fost încă întrebat |
 | `esuat` sau `nedecis_tehnic`, din lipsa dovezii | se escaladează: agentul acesta poate da dovada |
 | `nedecis_tehnic`, din scanarea nereușită la T3 | rămâne nedecis, fără cerere nouă (§5.1) |
 | nicio stare, `hold` sau închis doar de reputație | se escaladează |
 
 - **`inherit` e o așteptare, nu o concluzie.** Fiecare trimite la o cerere
-  concretă, stocată lângă el. Un `inherit` fără cerere e o eroare, nu o
+  concretă, stocată lângă el, fie în zbor, fie în așteptare (§5.3, §5.4). Un
+  `inherit` fără cerere e o eroare, nu o
   decizie: „registrul a văzut conținutul" nu înseamnă că cineva l-a analizat.
   Când cererea se termină, tabelul se aplică din nou celor care o așteptau.
 - **O închidere dată de reputație nu e un verdict.** Verdictul vine doar din
@@ -720,7 +773,7 @@ mult 16 cereri pe răspuns.
 | `tier` | `T1` sau `T3`; `T2` doar dacă treapta revine pe scară (§2) |
 | `sha256` | conținutul cerut |
 | `client_event_id` | evenimentul prin care agentul a raportat amprenta |
-| `regions` | la T2 și la confirmarea unui verdict T2: numele regiunilor (§2.3) |
+| `regions` | la T2 și la confirmarea unui verdict T2: numele regiunilor (§2.3). Nu face parte din v13 |
 | `confirmation` | `true` doar la o cerere de confirmare (§5.2) |
 
 Confirmarea unui verdict T2 e o cerere `T1` cu `confirmation` și cu `regions`:
@@ -728,6 +781,18 @@ agentul trimite vectorul și amprentele regiunilor numite, nu regiunile.
 
 `directive` rămâne pentru `reregister` și `update_ruleset`. Un agent care nu
 cunoaște `disclosure_requests` îl ignoră.
+
+Precizat pe 22 decembrie 2026:
+
+- **Serverul repetă lista la fiecare heartbeat,** cu toate cererile deschise ale
+  agentului, până vine răspunsul sau expiră. Un răspuns la heartbeat pierdut nu
+  pierde deci cererea, iar un agent repornit o primește din nou.
+- **Agentul ignoră o cerere pe care o are deja:** în așteptare, în calcul sau cu
+  răspunsul dat. O recunoaște după `request_id`.
+- **O cerere greșită scrie un singur avertisment** în jurnalul agentului, nu unul la
+  fiecare heartbeat.
+- **Lista nu poate strica heartbeat-ul.** Dacă lipsește, e `null` sau nu e o listă,
+  agentul merge mai departe fără cereri; în ultimul caz scrie un avertisment.
 
 ### 6.2 Ce ține minte agentul
 
@@ -773,6 +838,16 @@ Precizat pe 21 decembrie 2026, înaintea codului:
 | T1 | JSON | vectorul, în base64, și versiunea extractorului `pdp` (§5.2); la o confirmare cu `regions`, și amprentele lor: numele, offsetul, lungimea și SHA-256 pentru fiecare regiune |
 | T2 | binar, cu metadatele în anteturi | regiunile, fiecare cu numele, offsetul și lungimea |
 | T3 | binar, pe bucăți de 4 MiB, reluabil de la ultimul offset confirmat | fișierul; serverul recalculează SHA-256 la final și refuză orice nepotrivire |
+
+La T1, corpul are:
+
+| Câmp | Când apare | Ce e |
+|---|---|---|
+| `agent_id` | mereu | agentul care răspunde; trebuie să fie cel al cheii (`AUTH.md` §2) |
+| `request_id` | mereu | cererea la care răspunde |
+| `outcome` | mereu | rezultatul, din tabelul de mai jos |
+| `vector` | doar la `ok` | vectorul, în base64 |
+| `extractor_version` | doar la `ok` | versiunea extractorului (§6.3.1) |
 
 Fiecare răspuns poartă un `outcome`:
 
@@ -876,7 +951,30 @@ fișierele de test. Versiunea rămâne o afirmație a agentului (§9).
 | 422 | formă greșită | o abandonează și loghează |
 
 Erorile temporare se reîncearcă cu backoff, dintr-o coadă persistentă, ca la
-evenimente.
+evenimente. 401, 403 și 404 înseamnă ce înseamnă la evenimente (`AUTH.md` §4):
+răspunsul rămâne în coadă.
+
+Hotărât pe 22 decembrie 2026:
+
+- **409 are alt sens decât la înregistrare,** unde spune că `agent_id` e al altei
+  mașini. Pe ruta aceasta înseamnă doar „deja primit".
+- **Un răspuns greșit la o cerere cunoscută o închide imediat,** ca eșec al
+  agentului, iar serverul trece la următorul. Greșit înseamnă: un `outcome` în afara
+  tabelului; un vector care lipsește la `ok`, însoțește alt rezultat sau nu trece de
+  decodare (§2.1); o versiune a extractorului fără forma de la §6.3.1. După 422
+  agentul renunță, deci conținutul ar aștepta degeaba expirarea.
+- **Dacă din corp nu se poate citi cererea,** serverul nu știe ce să închidă: tot
+  422, iar cererea expiră.
+- **O cerere necunoscută sau a altui agent primește 410,** ca una expirată, plus un
+  avertisment în jurnalul serverului. Un cod diferit i-ar spune unui agent ce cereri
+  au ceilalți.
+- **Un răspuns greșit nu dă putere nouă unui agent compromis.** Își poate închide
+  astfel propria cerere, dar o poate face și cu `content_gone`.
+
+**Răspunsurile pleacă pe firul evenimentelor, înaintea lor.** Agentul verifică coada
+de răspunsuri înaintea fiecărui eveniment. După o pană lungă, un răspuns pus în
+spatele evenimentelor adunate ar expira. Un singur fir înseamnă un singur backoff și
+același număr de mesaje aflate simultan pe drum (`METRICS.md` §7.3).
 
 ### 6.5 Plafonul agentului
 
@@ -924,6 +1022,20 @@ Răspunsul la un eveniment poartă `next_action: "request_pending"` când server
 a pus deja o cerere pentru amprenta lui. Agentul trimite atunci imediat un
 heartbeat, fără să aștepte intervalul.
 
+Precizat pe 22 decembrie 2026:
+
+- **Apare doar când heartbeat-ul următor chiar aduce cererea,** adică atunci când
+  agentul are loc sub plafonul de la §5.4. Altfel heartbeat-ul grăbit ar fi degeaba.
+- **Îl poartă și răspunsul 200 la o dovadă,** când serverul mai are cereri pentru
+  agentul acela. Fără el, după primele 8, agentul ar aștepta degeaba heartbeat-ul
+  obișnuit.
+- **Între două heartbeat-uri trec cel puțin 2 secunde,** oricâte grăbiri vin. Doar
+  pornirea unui calcul durează cam jumătate de secundă, deci 8 cereri îi dau
+  agentului de lucru cel puțin 4 secunde.
+- **Grăbirea nu scurtează așteptarea de după o eroare.** Un server care abia și-a
+  revenit nu trebuie asaltat.
+- **Orice altă valoare a lui `next_action`** înseamnă pentru agent „nimic de făcut".
+
 ### 6.7 Regulile de siguranță
 
 - Cererea numește un eveniment și o amprentă, niciodată o cale.
@@ -944,10 +1056,19 @@ Fără ele, cererea de conținut ar fi o primitivă de exfiltrare.
 - Direcția descendentă, cererile din heartbeat, se numără separat, iar
   reconcilierea agent–server (`METRICS.md` §7) se extinde la ambele canale.
 
+Hotărât pe 22 decembrie 2026:
+
+- **Octeții dovezilor fără conținut intră și ei în cifra de divulgare,** inclusiv
+  cei ai răspunsurilor fără vector (`METRICS.md` §1.1).
+- **Canalul de conținut se adaugă la v14,** odată cu T3.
+- **Se numără separat:** fiecare `outcome`, cu `unsupported` despărțit de
+  `refused_policy`; răspunsurile greșite; expirările; agenții opriți; confirmările;
+  contradicțiile (§5.2).
+
 ### 6.9 Versiunile contractului
 
 - **v13:** `disclosure_requests`, `POST /api/disclosures` pentru T1,
-  `request_pending`;
+  `request_pending` și confirmarea unui verdict T1 (§5.2);
 - **v14:** T3;
 - **v15:** T2 și confirmarea cu amprentele regiunilor. **Nu se mai face** cât T2
   nu e pe scară (§2).
@@ -1001,7 +1122,7 @@ citirea de pe disc inclusă.
 | confidențialitatea lui T1 | vectorul nu permite reconstruirea conținutului, dar identifică fișierul aproape ca o amprentă; se testează la evaluare |
 | mostrele de pe server | stocate criptat, fără drept de execuție; retenția se declară |
 | transportul | fără TLS, ce refuză PDP să divulge serverului e divulgat rețelei. TLS e obligatoriu înaintea primului octet T3, nu înaintea lui T1 |
-| inundarea | un plafon de cereri deschise pe agent, în politică; depășirea e eșec tehnic, vizibil |
+| inundarea | un plafon de cereri deschise pe agent, în politică (§5.4); ce trece de el așteaptă, iar câte așteaptă se vede. Până la 22 decembrie 2026 depășirea era eșec tehnic |
 
 ---
 

@@ -21,8 +21,9 @@ Ce primește apelantul:
     read_request(), fiindcă ele nu primesc răspuns.
 """
 
+import base64
 import logging
-from typing import NamedTuple, Optional
+from typing import Dict, NamedTuple, Optional
 
 from services.config_loader import VALID_DISCLOSURE_MAX_TIERS
 from services.disclosure_request import TIERS, DisclosureRequest
@@ -31,6 +32,7 @@ from services.stop_signal import StopSignal
 from services.t1_evidence import (
     AGENT_ERROR,
     MEMORY_LIMIT_BYTES,
+    OK,
     TIMEOUT_SECONDS,
     compute_t1,
 )
@@ -53,6 +55,27 @@ class DisclosureAnswer(NamedTuple):
     extractor_version: Optional[str] = None
     # Rămâne pe agent: spune că merită reîncercat, nu face parte din răspuns.
     access_denied: bool = False
+
+
+def build_answer_payload(agent_id: str, answer: DisclosureAnswer) -> Dict[str, str]:
+    """
+    Corpul lui POST /api/disclosures (contracts/wire-contract.json, disclosure_answer).
+
+    Vectorul pleacă doar la `ok`, oricum ar arăta răspunsul primit: un refuz care
+    ar duce și un vector ar divulga tocmai ce a refuzat. Un `ok` incomplet e o
+    greșeală a agentului și se oprește aici, fiindcă serverul l-ar respinge.
+    """
+    payload = {
+        "agent_id": agent_id,
+        "request_id": answer.request_id,
+        "outcome": answer.outcome,
+    }
+    if answer.outcome == OK:
+        if not answer.vector or not answer.extractor_version:
+            raise ValueError("an ok answer needs a vector and an extractor version")
+        payload["vector"] = base64.b64encode(answer.vector).decode("ascii")
+        payload["extractor_version"] = answer.extractor_version
+    return payload
 
 
 class DisclosureResponder:

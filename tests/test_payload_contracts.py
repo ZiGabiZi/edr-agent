@@ -29,6 +29,8 @@ import unittest
 from watchdog.events import DirAttribEvent, FileAttribEvent, FileCreatedEvent
 
 import agent
+from services import disclosure_request, t1_evidence
+from services import disclosure_answer as answers
 from services.file_hasher import FileHasher
 from services.file_monitor import (
     EDRFileEventHandler,
@@ -151,7 +153,30 @@ def _all_builder_cases() -> list:
             agent.build_heartbeat_payload(config, sequence=1, monitoring="active"),
             "heartbeat_request",
         ),
+        (
+            "build_answer_payload[ok]",
+            answers.build_answer_payload("agent-test", _answer(t1_evidence.OK)),
+            "disclosure_answer",
+        ),
+        (
+            "build_answer_payload[refuz]",
+            answers.build_answer_payload(
+                "agent-test", _answer(answers.REFUSED_POLICY)
+            ),
+            "disclosure_answer",
+        ),
     ]
+
+
+def _answer(outcome: str) -> answers.DisclosureAnswer:
+    """Cu vector și versiune la orice rezultat, ca un refuz să le poată scăpa."""
+    return answers.DisclosureAnswer(
+        request_id="11111111-2222-3333-4444-555555555555",
+        outcome=outcome,
+        vector=b"\x01\x02\xff",
+        extractor_version="1+a1b2c3d4e5f6+0f9e8d7c6b5a",
+        access_denied=True,
+    )
 
 
 class PayloadContractTests(unittest.TestCase):
@@ -266,6 +291,65 @@ class PayloadContractTests(unittest.TestCase):
                     payload.get("occurred_at"),
                     f"Evenimentul '{name}' nu raportează momentul producerii.",
                 )
+
+
+class DisclosureContractTests(unittest.TestCase):
+    """Cererea de dovezi și răspunsul la ea, față de contract."""
+
+    def test_an_ok_answer_carries_exactly_the_evidence(self) -> None:
+        self.assertEqual(
+            answers.build_answer_payload("agent-test", _answer(t1_evidence.OK)),
+            {
+                "agent_id": "agent-test",
+                "request_id": "11111111-2222-3333-4444-555555555555",
+                "outcome": "ok",
+                "vector": "AQL/",
+                "extractor_version": "1+a1b2c3d4e5f6+0f9e8d7c6b5a",
+            },
+        )
+
+    def test_any_other_answer_leaves_without_evidence(self) -> None:
+        for outcome in _OUTCOMES - {t1_evidence.OK}:
+            with self.subTest(outcome=outcome):
+                payload = answers.build_answer_payload("agent-test", _answer(outcome))
+                self.assertEqual(set(payload), {"agent_id", "request_id", "outcome"})
+
+    def test_an_incomplete_ok_answer_is_not_sent(self) -> None:
+        complete = _answer(t1_evidence.OK)
+        for broken in (
+            complete._replace(vector=None),
+            complete._replace(vector=b""),
+            complete._replace(extractor_version=None),
+            complete._replace(extractor_version=""),
+        ):
+            with self.subTest(answer=broken):
+                with self.assertRaises(ValueError):
+                    answers.build_answer_payload("agent-test", broken)
+
+    def test_every_outcome_is_in_the_contract(self) -> None:
+        """Serverul respinge un rezultat pe care vocabularul nu-l are."""
+        notes = CONTRACT["models"]["disclosure_answer"]["notes"]
+        vocabulary = notes.split("vocabular inchis: ")[1].split(". ")[0]
+        self.assertEqual(
+            {name.strip(" '") for name in vocabulary.split(",")}, _OUTCOMES
+        )
+
+    def test_the_agent_reads_every_field_of_a_request(self) -> None:
+        """Un câmp redenumit pe server ar ajunge la agent ca necunoscut."""
+        unread = declared_fields("disclosure_request") - set(disclosure_request._FIELDS)
+        self.assertEqual(unread, set())
+
+
+_OUTCOMES = {
+    t1_evidence.OK,
+    t1_evidence.CONTENT_GONE,
+    t1_evidence.CONTENT_CHANGED,
+    t1_evidence.CONTENT_UNREADABLE,
+    t1_evidence.AGENT_ERROR,
+    answers.UNSUPPORTED,
+    answers.REFUSED_UNKNOWN,
+    answers.REFUSED_POLICY,
+}
 
 
 class LifecycleEventCorrelationTests(unittest.TestCase):

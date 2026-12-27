@@ -62,6 +62,7 @@ endpoint-ul de două ori, deci se numără de două ori.
 |---|---|---|
 | Metadate de eveniment de fișier | da | plicul: identificatori, cale, amprentă, măsurători |
 | Metadate de eveniment de ciclu de viață | da | `agent_startup`, `agent_shutdown` — aceeași rețea. `agent_restart` și `agent_monitoring_changed` nu: le creează serverul, din heartbeat, deci n-au traversat rețeaua ca eveniment |
+| Dovezi fără conținut, T1 | da | corpul întreg al răspunsului la o cerere, și când nu poartă vector (`content_gone`, `refused_policy`); canal separat de evenimente (`PROTOCOL.md` §6.8) |
 | Conținut divulgat la T2 | da | regiuni cerute de server; T2 nu e în scara implicită (`PROTOCOL.md` §2) |
 | Conținut divulgat la T3 | da | fișierul integral |
 | Retransmisii | da | vezi §1.3 |
@@ -79,6 +80,10 @@ hash. Ele merg în direcția opusă și nu ating suprafața de atac descrisă î
 §L2.2. Costul lor aparține §L2.8, dar **azi nu se măsoară**: contabilizarea de
 pe server (`wire_accounting`) numără doar octeții primiți. Golul e declarat, nu
 rezolvat, și crește cu fiecare bloc adăugat pe răspuns.
+
+Excepția, din v13, sunt cererile de dovezi din răspunsul la heartbeat: octeții lor
+se numără pe o linie proprie, ca un cost al protocolului (`PROTOCOL.md` §6.8), și nu
+intră în divulgare.
 
 **Fișierele pe care agentul le-a citit local.** Un fișier de 200 MB hash-uit pe
 endpoint costă I/O, nu divulgare. Costul acela e o măsurătoare, nu un octet
@@ -107,6 +112,12 @@ jurnal și se numără, pe rularea în care a venit, ca
 
 Heartbeat-urile sunt proporționale cu **timpul**, nu cu numărul de fișiere. Se
 raportează pe o linie separată, ca **prag**, nu topite în totalul de divulgare.
+
+**Din v13 fraza are o excepție** (22 decembrie 2026): cât are cereri de luat,
+agentul poate trimite un heartbeat la 2 secunde, nu la 10 (`PROTOCOL.md` §6.6), deci
+canalul crește atunci și cu numărul de fișiere care escaladează. Pragul de mai jos
+descrie un agent fără cereri; la o rulare cu T1 se publică traficul măsurat, nu
+pragul estimat.
 
 Consecința e importantă pentru afirmația principală și se declară aici, nu se
 descoperă la evaluare: **costul per endpoint nu poate coborî sub podeaua
@@ -333,6 +344,9 @@ verdictele T1.
   - Un conținut cu două dovezi contradictorii nu mai e decis, deci cererea T3
     care le desparte e permisă (`PROTOCOL.md` §5.2). Se numără separat; între
     agenți cinstiți e zero.
+  - Plafonul serverului nu se schimbă în timpul unei rulări. Redeschiderea de după o
+    schimbare (`PROTOCOL.md` §5.5) nu e deci o escaladare din nou: ține de altă
+    politică, iar criteriul se judecă pe una singură.
   - Același `sha256` cu altă clasă de extensie e alt conținut (`PROTOCOL.md`
     §3.7). În corpus nu apare niciunul.
 - **Ce se publică lângă criteriu:** octeții T1, T2 și T3 ai fiecărui endpoint, nu
@@ -548,9 +562,12 @@ număr, iar cifra e prin urmare o subestimare.
 ### 3.7 Banda minimă la T0
 
 **Definiție.** Pentru fiecare eveniment cu hash, ce ar face protocolul la T0: se
-închide sau urcă pe scară, și din care rând al tabelului de decizie. Nu se
-escaladează nimic în realitate: pe fir `next_action` rămâne `"none"`, iar decizia
-stă în depozit, în `event_band`, nu în răspuns. Contractul de fir nu se schimbă.
+închide sau urcă pe scară, și din care rând al tabelului de decizie. Banda singură
+nu escaladează nimic: decizia stă în depozit, în `event_band`, nu în răspuns.
+
+Din v13, o decizie de urcare poate deveni o cerere T1 (`PROTOCOL.md` §5). Pe fir se
+vede doar că există o cerere, prin `next_action`, nu și motivul ei (`PROTOCOL.md`
+§6.6). Rulările de dinainte de v13 au `next_action` mereu `"none"`.
 
 **Tabelul de decizie, politica `t0-min-1`.** Primul rând care se potrivește
 câștigă; „văzut înainte" înseamnă că registrul de prevalență avea conținutul
@@ -1171,6 +1188,16 @@ emiterii cheii apar acum ca linie de bază declarată, nu ca margine de jos rupt
   de evenimente, iar `progressive.numerator_source` spune, în același obiect,
   dacă cifra e `measured` sau `estimated`. Nimeni nu mai poate publica una
   crezând că e cealaltă.
+
+  **Din v13 numărătorul măsurat e suma a două canale** (22 decembrie 2026):
+  evenimentele și dovezile fără conținut (§1.1). Fără al doilea, T1 ar părea gratis.
+  Trei consecințe:
+  - cifrele nu se compară direct cu cele ale rulărilor făcute numai cu T0;
+  - factorul de calibrare (§7.6) rămâne doar pe canalul de evenimente, fiindcă
+    estimatorul reconstruiește evenimente;
+  - serverul păstrează în bază mărimea fiecărui răspuns, deci octeții T1 ai
+    fiecărui endpoint, ceruți de §3.1, supraviețuiesc unei reporniri. Când
+    numărătorul revine la estimare, partea T1 vine de acolo.
 
   **Zero măsurat nu e o măsurătoare.** Contabilizarea trăiește în memoria
   procesului; un agent care nu-și declară încarnarea, sau un server repornit,

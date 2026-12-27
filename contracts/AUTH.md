@@ -60,6 +60,7 @@ adevărul despre mecanism.
 | `/api/agents/register` | POST | secret de înrolare **sau** cheie de agent | cheia trebuie să fie a `agent_id`-ului cerut |
 | `/api/agents/{id}/heartbeat` | POST | cheie de agent | cheia trebuie să fie a lui `{id}` |
 | `/api/events` | POST | cheie de agent | cheia trebuie să fie a lui `agent_id` din corp |
+| `/api/disclosures` | POST | cheie de agent | cheia trebuie să fie a lui `agent_id` din corp; o cerere a altui agent primește 410 (`PROTOCOL.md` §6.4) |
 | `/api/runs/{eticheta}` | POST | secret de operator | eticheta nu poate fi refolosită (409) |
 | `/api/agents/monitoring` | GET | secret de operator | — |
 | `/api/agents` | GET | **nimic** | gaură cunoscută, vezi §6 |
@@ -119,6 +120,9 @@ unul nou, care se rotește din nou după.
 | 404 | agent necunoscut de server | `AgentNotRegisteredError` | păstrează coada, se re-înregistrează |
 | 409 | `agent_id` revendicat de altă mașină | `IdentityConflictError` | păstrează coada, reîncearcă, ERROR de la prima apariție |
 | 422 | payload invalid | `FatalTransportError` | **aruncă evenimentul** (poison message) |
+
+Pe `/api/disclosures`, 409 și 410 au sensul lor, din `PROTOCOL.md` §6.4: răspunsul
+e deja primit, respectiv cererea nu mai e valabilă. Tabelul descrie celelalte rute.
 
 409 primește același tratament ca 403, din același motiv extins: clasificat
 `FatalTransportError`, făcea `register_agent_with_retry` să întoarcă `False`, iar
