@@ -48,6 +48,8 @@ Alegeri de implementare:
     - Aceeași bază ține și fișierele raportate (services/reported_events.py),
       din care agentul răspunde când serverul cere mai multe dovezi. Fiecare
       schimbare a cozii și starea rândului ei intră în aceeași tranzacție.
+    - Răspunsurile la cererile de dovezi stau tot aici, în tabela lor
+      (services/answer_queue.py), și nu ocupă loc în coada de evenimente.
 """
 
 import json
@@ -59,6 +61,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from services import answer_queue
 from services.reported_events import (
     DEFAULT_MAX_REPORTED_ROWS,
     ReportedEvent,
@@ -104,9 +107,11 @@ class EventSpool:
         logger: Optional[logging.Logger] = None,
         max_reported_rows: int = DEFAULT_MAX_REPORTED_ROWS,
         clock: Callable[[], float] = time.time,
+        max_answer_rows: int = answer_queue.DEFAULT_MAX_ANSWER_ROWS,
     ):
         self.db_path = Path(db_path)
         self.max_events = max_events
+        self.max_answer_rows = max_answer_rows
         self.logger = logger or logging.getLogger(__name__)
         self._lock = threading.Lock()
         self._clock = clock
@@ -135,6 +140,7 @@ class EventSpool:
         self._connection.execute("PRAGMA synchronous=FULL")
         self._connection.execute(self._SCHEMA)
         self._reported.create_schema(self._connection)
+        answer_queue.create_schema(self._connection)
         now = self._clock()
         self._reported.remove_expired(self._connection, now, limit=-1)
         self._reported.add_missing(self._connection, now)
@@ -369,6 +375,88 @@ class EventSpool:
         """Câte rânduri s-au șters din cauza plafonului, de când există baza."""
         with self._lock:
             return self._reported.removed_early
+
+    def enqueue_answer(self, payload: Dict[str, Any]) -> bool:
+        """
+        Pune la rând un răspuns la o cerere de dovezi. False dacă are deja unul.
+
+        Răspunsurile stau în aceeași bază cu evenimentele, dar în altă tabelă:
+        pleacă înaintea lor și nu sunt scoase când coada de evenimente e plină.
+        """
+        request_id = payload.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError("request_id is missing or not a string")
+        serialized_payload = json.dumps(payload)
+
+        with self._lock:
+            with self._write_transaction_locked("Could not enqueue disclosure answer"):
+                added = answer_queue.add(
+                    self._connection,
+                    request_id,
+                    serialized_payload,
+                    self.max_answer_rows,
+                )
+        if added.unsent_removed:
+            self.logger.warning(
+                "Disclosure answers table is full (max=%d): dropped %d unsent answer(s).",
+                self.max_answer_rows,
+                added.unsent_removed,
+            )
+        return added.is_new
+
+    def next_answer(self) -> Optional[Tuple[int, Dict[str, Any]]]:
+        """
+        Cel mai vechi răspuns netrimis, FĂRĂ a-l scoate din coadă, sau None.
+
+        Unul care nu se mai poate citi e scos și logat, ca să nu le blocheze pe
+        cele de după el.
+        """
+        while True:
+            with self._lock:
+                try:
+                    row = answer_queue.oldest_unsent(self._connection)
+                except sqlite3.Error as error:
+                    raise EventSpoolError(
+                        f"Could not read disclosure answers: {error}"
+                    ) from error
+            if row is None:
+                return None
+
+            row_id, serialized_payload = row
+            try:
+                payload = json.loads(serialized_payload)
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict):
+                return row_id, payload
+
+            self.finish_answer(row_id)
+            self.logger.error(
+                "Dropped corrupted disclosure answer (id=%d): payload is not a JSON object.",
+                row_id,
+            )
+
+    def finish_answer(self, row_id: int) -> None:
+        """
+        Încheie un răspuns: serverul l-a primit sau nu-l va accepta niciodată.
+
+        Corpul se șterge, dar cererea rămâne cunoscută (has_answer).
+        """
+        with self._lock:
+            with self._write_transaction_locked(
+                f"Could not finish disclosure answer {row_id}"
+            ):
+                answer_queue.finish(self._connection, row_id)
+
+    def has_answer(self, request_id: str) -> bool:
+        """Dacă agentul a răspuns deja la cererea aceasta, trimis sau nu."""
+        with self._lock:
+            try:
+                return answer_queue.contains(self._connection, request_id)
+            except sqlite3.Error as error:
+                raise EventSpoolError(
+                    f"Could not look up disclosure answer: {error}"
+                ) from error
 
     def close(self) -> None:
         """Închide conexiunea la baza de date a cozii."""
