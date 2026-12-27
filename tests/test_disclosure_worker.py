@@ -200,6 +200,21 @@ class ScheduleTests(_WorkerTestCase):
         self.serve_ready()
         self.assertEqual(self.answers, [_ok(request)])
 
+    def test_a_request_is_open_until_its_answer_is_handed_over(self) -> None:
+        """Altfel, cine o caută între timp n-ar găsi nici cererea, nici răspunsul."""
+        seen: List[bool] = []
+        self.worker._on_answer = lambda answer: seen.append(
+            self.worker.is_open(answer.request_id)
+        )
+        request = self.submit(_denied, _ok)
+        self.assertTrue(self.worker.is_open(request.request_id))
+        self.worker.process_next()
+        self.assertTrue(self.worker.is_open(request.request_id))
+        self.now += RETRY_DELAY_SECONDS
+        self.serve_ready()
+        self.assertEqual(seen, [True])
+        self.assertFalse(self.worker.is_open(request.request_id))
+
     def test_a_request_being_served_is_not_taken_again(self) -> None:
         taken: List[bool] = []
 

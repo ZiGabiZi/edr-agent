@@ -14,6 +14,13 @@ from services.auth_alarm import (
     DEFAULT_REPEAT_ALARM_SECONDS,
     AuthFailureAlarm,
 )
+from services.disclosure_answer import (
+    DisclosureAnswer,
+    DisclosureResponder,
+    build_answer_payload,
+)
+from services.disclosure_intake import DisclosureIntake
+from services.disclosure_worker import DisclosureWorker
 from services.event_dispatcher import EventDispatcher
 from services.event_spool import EventSpool, EventSpoolError
 from services.file_monitor import FileMonitor, FileMonitorError
@@ -304,6 +311,10 @@ def _no_monitoring_acknowledgement(delivered_state: str) -> None:
     """Perechea lui _monitoring_not_wired: fără monitor nu e zăvor de deschis."""
 
 
+def _disclosures_not_wired(listed: Any) -> None:
+    """Fără coada locală nu există fișiere raportate, deci nici ce răspunde."""
+
+
 def build_heartbeat_payload(
     config: Dict[str, Any], sequence: int, monitoring: str
 ) -> Dict[str, Any]:
@@ -353,6 +364,32 @@ def build_file_event_callback(
         dispatcher.wake()
 
     return file_event_callback
+
+
+def start_disclosure_worker(
+    config: Dict[str, Any],
+    spool: EventSpool,
+    dispatcher: EventDispatcher,
+    stop_event: StopSignal,
+) -> DisclosureWorker:
+    """
+    Pornește firul care servește cererile de dovezi.
+
+    Răspunsul trece prin coada de pe disc, ca evenimentele: serverul poate fi
+    oprit exact când calculul s-a terminat.
+    """
+    def on_answer(answer: DisclosureAnswer) -> None:
+        spool.enqueue_answer(build_answer_payload(config["agent_id"], answer))
+        dispatcher.wake()
+
+    worker = DisclosureWorker(
+        DisclosureResponder(spool, config["disclosure_max_tier"], stop_event, logger),
+        on_answer,
+        stop_event,
+        logger,
+    )
+    worker.start()
+    return worker
 
 
 def log_system_info(system_info: Dict[str, Any]) -> None:
@@ -750,6 +787,7 @@ def heartbeat_loop(
     credentials: Optional[AgentCredentials] = None,
     monitoring_state: Callable[[], str] = _monitoring_not_wired,
     monitoring_delivered: Callable[[str], None] = _no_monitoring_acknowledgement,
+    receive_disclosure_requests: Callable[[Any], None] = _disclosures_not_wired,
 ) -> None:
     """
     Rulează bucla principală a agentului cu exponential backoff și sleep responsiv.
@@ -759,6 +797,9 @@ def heartbeat_loop(
     heartbeat eșuat sau unul la care serverul nu-l mai are pe agent în
     registru nu confirmă nimic, deci o pierdere de director raportată în el
     pleacă din nou cu heartbeat-ul următor.
+
+    receive_disclosure_requests primește lista cererilor de dovezi, neverificată.
+    Doar le pune la rând, deci nu întârzie heartbeat-ul.
 
     Diferența față de implementarea anterioară cu time.sleep():
         stop_event.wait(timeout=N) are semantică identică cu time.sleep(N) în
@@ -838,7 +879,14 @@ def heartbeat_loop(
                 heartbeat_payload,
                 agent_key=credentials.agent_key if credentials else None,
             )
-            logger.info(f"Heartbeat response: {response}")
+            # Cererile de dovezi se repetă la fiecare heartbeat, iar valorile lor nu
+            # intră în jurnal. Pe cele preluate le scrie DisclosureIntake, o dată.
+            shown = {
+                name: value
+                for name, value in response.items()
+                if name != "disclosure_requests"
+            }
+            logger.info(f"Heartbeat response: {shown}")
             auth_alarm.record_success()
 
             # "unregistered" ajunge pe server, dar acolo nu există agent pe
@@ -846,6 +894,8 @@ def heartbeat_loop(
             # Confirmarea așteaptă primul heartbeat de după reînregistrare.
             if response.get("status") != "unregistered":
                 monitoring_delivered(monitoring)
+
+            receive_disclosure_requests(response.get("disclosure_requests"))
 
             directive = response.get("directive")
             if not isinstance(directive, dict):
@@ -1066,6 +1116,8 @@ def run_agent() -> None:
     file_monitor = None
     event_spool = None
     event_dispatcher = None
+    disclosure_worker = None
+    receive_disclosure_requests = _disclosures_not_wired
     credentials = None
     registered = False
 
@@ -1134,6 +1186,12 @@ def run_agent() -> None:
                 config,
                 build_file_event_callback(event_spool, event_dispatcher),
             )
+            disclosure_worker = start_disclosure_worker(
+                config, event_spool, event_dispatcher, stop_event
+            )
+            receive_disclosure_requests = DisclosureIntake(
+                event_spool, disclosure_worker, logger
+            ).receive
 
         registered = register_agent_with_retry(
             config, server_url, system_info, stop_event, credentials=credentials
@@ -1165,6 +1223,7 @@ def run_agent() -> None:
                 monitoring_delivered=lambda state: acknowledge_monitoring_delivery(
                     file_monitor, state
                 ),
+                receive_disclosure_requests=receive_disclosure_requests,
             )
 
 
@@ -1194,6 +1253,17 @@ def run_agent() -> None:
         if file_monitor is not None:
             file_monitor.stop()
             producers_stopped = file_monitor.join(timeout=5)
+
+        if disclosure_worker is not None:
+            disclosure_worker.stop()
+            disclosure_worker.join(timeout=5)
+
+            if disclosure_worker.is_alive():
+                producers_stopped = False
+                logger.error(
+                    "Disclosure worker did not stop within its budget; it may "
+                    "still be using the event spool."
+                )
 
         if event_dispatcher is not None:
             event_dispatcher.stop()

@@ -87,6 +87,15 @@ class DisclosureWorker(threading.Thread):
         self._open: Set[str] = set()
         self._submitted = 0
 
+    def is_open(self, request_id: str) -> bool:
+        """
+        Dacă cererea e aici: la rând, în calcul sau între două încercări.
+
+        Pleacă de aici abia după ce răspunsul ei a fost dat lui `on_answer`.
+        """
+        with self._lock:
+            return request_id in self._open
+
     def submit(self, request: DisclosureRequest) -> bool:
         """
         Pune cererea la rând. False dacă e deja aici sau dacă nu mai e loc.

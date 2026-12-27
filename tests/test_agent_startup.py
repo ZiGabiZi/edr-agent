@@ -46,6 +46,7 @@ def _make_config() -> dict:
         "heartbeat_interval_seconds": 10,
         "monitored_directories": ["C:/tmp"],
         "recursive_monitoring": True,
+        "disclosure_max_tier": "T1",
     }
 
 
