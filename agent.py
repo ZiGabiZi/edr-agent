@@ -739,6 +739,11 @@ def register_agent_with_retry(
 # Bucla principală de heartbeat
 # ---------------------------------------------------------------------------
 
+# Cea mai rară cadență pe care o poate cere serverul: cât pauza maximă dintre
+# reîncercări. Mai rar de atât, agentul nu s-ar mai deosebi de unul oprit.
+MAX_HEARTBEAT_INTERVAL_SECONDS = 300
+
+
 def _is_usable_heartbeat_interval(value: Any) -> TypeGuard[float]:
     """
     Decide dacă valoarea primită de la server poate deveni cadență de heartbeat.
@@ -751,6 +756,13 @@ def _is_usable_heartbeat_interval(value: Any) -> TypeGuard[float]:
         deci nici degradarea la cădere de rețea nu mai rărește traficul.
         Amplificarea nu e locală — valoarea vine de la server, deci tot parcul
         de agenți își schimbă cadența în același heartbeat.
+
+    De ce există o limită de sus:
+        Cu un interval uriaș, agentul ar tăcea zile întregi, deci serverul nu
+        i-ar mai putea cere nimic. Un întreg de sute de cifre nici nu încape
+        într-un float, iar excepția ar opri tot agentul. O valoare peste limită
+        se ignoră, nu se taie la limită: cine a trimis-o nu e de crezut nici
+        pentru 300 de secunde.
 
     De ce nu se bazează pe validarea serverului:
         Nu există. Agentul citește răspunsul cu dict.get(), fără niciun model
@@ -775,7 +787,7 @@ def _is_usable_heartbeat_interval(value: Any) -> TypeGuard[float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
-        and value > 0
+        and 0 < value <= MAX_HEARTBEAT_INTERVAL_SECONDS
     )
 
 

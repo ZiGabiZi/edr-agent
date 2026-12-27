@@ -533,6 +533,59 @@ class HeartbeatResponseContractTests(unittest.TestCase):
                 )
 
 
+    def _cadence_after(self, sent_by_server: bytes) -> tuple:
+        """
+        Pauza de după un răspuns cu valoarea dată și avertismentele scrise.
+
+        Corpul trece prin citirea reală a răspunsului: abia de acolo se vede ce
+        devin, în Python, Infinity sau un întreg de sute de cifre.
+        """
+        stop_event = _RecordingStopEvent()
+
+        def fake_send_heartbeat(server_url, agent_id, heartbeat_payload, agent_key=None):
+            stop_event.set()
+            return handle_response(_raw_response(
+                200,
+                b'{"status": "ok", "directive": {"action": "none"}, '
+                b'"next_heartbeat_seconds": ' + sent_by_server + b"}",
+            ))
+
+        with _loop_isolated_from_the_network(fake_send_heartbeat, stop_event):
+            agent.heartbeat_loop(
+                config=_make_config(),
+                server_url="http://127.0.0.1:8000",
+                system_info={},
+                heartbeat_interval_seconds=10,
+                stop_event=stop_event,
+                pace=_RecordingPace(stop_event),
+            )
+            warnings = cast(MagicMock, agent.logger).warning.call_args_list
+        return stop_event.wait_timeouts, [str(made.args[0]) for made in warnings]
+
+    def test_a_cadence_over_the_limit_is_ignored_and_reported(self) -> None:
+        for too_long in (
+            b"300.001",
+            b"301",
+            b"4294967",
+            b"4294968",
+            b"1e10",
+            b"1e400",
+            b"Infinity",
+            b"1" + b"0" * 400,
+        ):
+            with self.subTest(next_heartbeat_seconds=too_long[:12]):
+                pauses, warnings = self._cadence_after(too_long)
+                self.assertEqual(pauses, [10])
+                self.assertEqual(len(warnings), 1)
+                self.assertIn("unusable next_heartbeat_seconds", warnings[0])
+
+    def test_a_cadence_up_to_the_limit_is_adopted(self) -> None:
+        self.assertEqual(agent.MAX_HEARTBEAT_INTERVAL_SECONDS, 300)
+        for allowed in (b"300", b"300.0", b"299.5", b"0.5"):
+            with self.subTest(next_heartbeat_seconds=allowed):
+                self.assertEqual(self._cadence_after(allowed), ([float(allowed)], []))
+
+
 class HeartbeatLoopReregistrationTests(unittest.TestCase):
     """
     O re-înregistrare reușită este o recuperare, nu un eșec de heartbeat.
