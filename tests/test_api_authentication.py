@@ -82,6 +82,13 @@ def _raw_response(status_code: int, body: bytes) -> Response:
     return response
 
 
+# JSON valid, dar imbricat mult peste pragul la care Python renunță (circa 17.000
+# de niveluri pe Windows). DeeplyNestedResponseTests verifică întâi că îl depășește.
+_DEPTH = 100_000
+TOO_DEEP_OBJECT = '{"a": ' * _DEPTH + "1" + "}" * _DEPTH
+TOO_DEEP_FIELD = '{"status": ' + "[" * _DEPTH + "]" * _DEPTH + "}"
+
+
 class FakeSpool:
     """Coadă observabilă: ce s-a marcat livrat și ce s-a marcat doar încercat."""
 
@@ -279,6 +286,77 @@ class ResponseShapeTests(unittest.TestCase):
             handle_response(_raw_response(200, json.dumps(body).encode("utf-8"))),
             body,
         )
+
+
+class DeeplyNestedResponseTests(unittest.TestCase):
+    """
+    Un JSON valid, dar imbricat foarte adânc, e tot un răspuns stricat.
+
+    Python îl refuză cu RecursionError, care nu e nici ValueError, nici
+    TransportError. Excepția trecea prin toate buclele: un singur răspuns de
+    câteva zeci de KB oprea agentul sau firul care trimite evenimentele.
+    """
+
+    BODIES = (TOO_DEEP_OBJECT, TOO_DEEP_FIELD)
+
+    def _error_for(self, status_code: int, body: str) -> Exception:
+        with self.assertRaises(TransportError) as raised:
+            handle_response(_raw_response(status_code, body.encode("utf-8")))
+        return raised.exception
+
+    def test_the_bodies_are_over_the_limit_of_python(self) -> None:
+        """Altfel testele de mai jos ar trece fără să verifice nimic."""
+        for body in self.BODIES:
+            with self.subTest(body=body[:20]), self.assertRaises(RecursionError):
+                json.loads(body)
+
+    def test_a_200_is_a_temporary_error(self) -> None:
+        """
+        Clasa exactă: MalformedResponseError ar însemna că mesajul a fost primit,
+        iar FatalTransportError că e greșit. Amândouă l-ar scoate din coadă.
+        """
+        for body in self.BODIES:
+            with self.subTest(body=body[:20]):
+                self.assertIs(type(self._error_for(200, body)), TransportError)
+
+    def test_an_error_keeps_its_classification(self) -> None:
+        for status_code, expected in (
+            (401, AuthenticationError),
+            (403, IdentityMismatchError),
+            (404, AgentNotRegisteredError),
+            (409, IdentityConflictError),
+            (410, RequestGoneError),
+            (422, FatalTransportError),
+            (429, TransportError),
+            (500, TransportError),
+        ):
+            for body in self.BODIES:
+                with self.subTest(status_code=status_code, body=body[:20]):
+                    self.assertIs(type(self._error_for(status_code, body)), expected)
+
+    def test_the_registration_tries_again(self) -> None:
+        good = _raw_response(200, b'{"status": "ok"}')
+        for broken_route in ("get", "post"):
+            for status_code in (200, 500):
+                with self.subTest(route=broken_route, status_code=status_code):
+                    replies = {"get": [good, good], "post": [good, good]}
+                    replies[broken_route][0] = _raw_response(
+                        status_code, TOO_DEEP_FIELD.encode("utf-8")
+                    )
+                    stop_event = FakeStopEvent(trip_after_waits=5)
+                    with patch(
+                        "services.transport.requests.get", side_effect=replies["get"]
+                    ) as get, patch(
+                        "services.transport.requests.post", side_effect=replies["post"]
+                    ):
+                        registered = agent.register_agent_with_retry(
+                            {"agent_id": "endpoint-01", "agent_version": "0.1.0"},
+                            "http://server",
+                            {},
+                            stop_event,
+                        )
+                    self.assertTrue(registered)
+                    self.assertEqual(get.call_count, 2)
 
 
 class AuthHeaderTests(unittest.TestCase):

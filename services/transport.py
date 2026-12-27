@@ -218,6 +218,20 @@ def build_url(server_url: str, endpoint: str) -> str:
     return f"{server_url.rstrip('/')}/{endpoint.lstrip('/')}"
 
 
+def _read_json(response: Response) -> Any:
+    """
+    Corpul răspunsului ca valoare JSON; ValueError dacă nu se poate citi.
+
+    Un corp valid, dar imbricat de zeci de mii de ori, umple stiva și dă
+    RecursionError, care nu e un ValueError. Nicio buclă a agentului nu îl
+    prinde, deci un singur răspuns de câteva zeci de KB ar opri agentul.
+    """
+    try:
+        return response.json()
+    except RecursionError as error:
+        raise ValueError("JSON nested too deeply") from error
+
+
 def parse_json_response(response: Response) -> Dict[str, Any]:
     """
     Parsează răspunsul JSON primit de la server.
@@ -235,9 +249,11 @@ def parse_json_response(response: Response) -> Dict[str, Any]:
         tratează ca livrare reușită (vezi docstring-ul clasei).
     """
     try:
-        body = response.json()
+        body = _read_json(response)
     except ValueError as error:
-        raise TransportError("Server returned a non-JSON response") from error
+        raise TransportError(
+            f"Server returned a body that cannot be read as JSON: {error}"
+        ) from error
 
     if not isinstance(body, dict):
         raise MalformedResponseError(
@@ -423,7 +439,7 @@ def handle_response(response: Response) -> Dict[str, Any]:
         response.raise_for_status()
     except requests.HTTPError as error:
         try:
-            error_detail = response.json()
+            error_detail = _read_json(response)
         except ValueError:
             error_detail = response.text
 

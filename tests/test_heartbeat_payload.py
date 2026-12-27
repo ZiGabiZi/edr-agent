@@ -31,7 +31,7 @@ import agent
 from services.heartbeat_pace import HeartbeatPace
 from services.incarnation import process_instance_id
 from services.transport import TransportError, AgentNotRegisteredError, handle_response
-from tests.test_api_authentication import _raw_response
+from tests.test_api_authentication import TOO_DEEP_FIELD, _raw_response
 from tests.wire_contract import declared_fields
 
 
@@ -744,7 +744,7 @@ class HeartbeatMalformedResponseTests(unittest.TestCase):
     NORMAL_INTERVAL = 10
     SERVER_INTERVAL = 42
 
-    def test_a_non_object_body_backs_off_instead_of_stopping_the_loop(self) -> None:
+    def _heartbeats_when_the_first_answer_is(self, status_code: int, body: bytes) -> int:
         """
         Primul heartbeat trece prin handle_response-ul real, nu printr-o excepție
         aruncată de test. Așa testul leagă bucla de verificarea din transport:
@@ -758,7 +758,7 @@ class HeartbeatMalformedResponseTests(unittest.TestCase):
             attempts["count"] += 1
 
             if attempts["count"] == 1:
-                return handle_response(_raw_response(200, b"[]"))
+                return handle_response(_raw_response(status_code, body))
 
             stop_event.set()
             return {"status": "ok", DIRECTIVE_FIELD: {DIRECTIVE_ACTION_FIELD: "none"}}
@@ -773,11 +773,24 @@ class HeartbeatMalformedResponseTests(unittest.TestCase):
                 pace=_RecordingPace(stop_event),
             )
 
+        return attempts["count"]
+
+    def test_a_non_object_body_backs_off_instead_of_stopping_the_loop(self) -> None:
         self.assertEqual(
-            attempts["count"],
+            self._heartbeats_when_the_first_answer_is(200, b"[]"),
             2,
             "Bucla nu a mai trimis al doilea heartbeat după un corp [].",
         )
+
+    def test_a_body_nested_too_deeply_does_not_stop_the_loop(self) -> None:
+        for status_code in (200, 401, 500):
+            with self.subTest(status_code=status_code):
+                self.assertEqual(
+                    self._heartbeats_when_the_first_answer_is(
+                        status_code, TOO_DEEP_FIELD.encode("utf-8")
+                    ),
+                    2,
+                )
 
     def test_a_malformed_directive_is_ignored_and_the_rest_is_still_read(self) -> None:
         """

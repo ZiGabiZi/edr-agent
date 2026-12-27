@@ -32,6 +32,7 @@ from services.wire_ledger import (
     CHANNEL_EVIDENCE,
     WireLedger,
 )
+from tests.test_api_authentication import TOO_DEEP_FIELD
 
 
 _OK = '{"next_action": "none"}'
@@ -255,6 +256,7 @@ class TemporaryFailureTests(_AnswerDispatchTestCase):
             ("prea multe cereri", (429, "{}")),
             ("eroare de server", (500, "{}")),
             ("2xx care nu e JSON", (200, "<html>")),
+            ("2xx imbricat prea adânc", (200, TOO_DEEP_FIELD)),
             ("fără rețea", requests.ConnectionError("down")),
             ("fără răspuns", requests.Timeout("slow")),
         ):
@@ -273,6 +275,28 @@ class TemporaryFailureTests(_AnswerDispatchTestCase):
                 self.assertEqual(
                     self.server.received[1:], [("/api/disclosures", answer)]
                 )
+
+    def test_a_reply_nested_too_deeply_leaves_the_loop_running(self) -> None:
+        """Excepția scăpată de aici oprea firul, iar evenimentele nu mai plecau."""
+        for route, add in (
+            ("events", self.add_event),
+            ("disclosures", self.add_answer),
+        ):
+            for status in (200, 500):
+                with self.subTest(route=route, status=status):
+                    self.server.received.clear()
+                    self.break_route(route, (status, TOO_DEEP_FIELD))
+                    add()
+                    self.run_for(30)
+                    self.assertGreater(self.server.paths().count(route), 1)
+                    self.assertTrue(
+                        self.spool.pending_count() or self.spool.next_answer()
+                    )
+
+                    self.repair_route(route)
+                    self.run_for(300)
+                    self.assertEqual(self.spool.pending_count(), 0)
+                    self.assertIsNone(self.spool.next_answer())
 
     def test_a_broken_answer_route_does_not_stop_the_events(self) -> None:
         """404 e și ce ar spune un server mai vechi, fără ruta aceasta."""
