@@ -71,6 +71,7 @@ from services.reported_events import (
     DEFAULT_MAX_REPORTED_ROWS,
     ReportedEvent,
     ReportedEvents,
+    TableChange,
 )
 
 
@@ -173,30 +174,84 @@ class EventSpool:
         serialized_payload = json.dumps(event_payload, ensure_ascii=False)
 
         with self._lock:
-            now = self._clock()
             with self._write_transaction_locked("Could not enqueue event"):
-                self._connection.execute(
-                    "INSERT INTO event_spool (payload) VALUES (?)",
-                    (serialized_payload,),
-                )
-                (row_id,) = self._connection.execute(
-                    "SELECT last_insert_rowid()"
-                ).fetchone()
-                added = self._reported.add(self._connection, row_id, event_payload, now)
-                known_files.remember(self._connection, row_id, event_payload, marks)
-                dropped = self._evict_oldest_if_full_locked(now)
-                change = self._reported.make_room(self._connection, added, now)
+                added = self._add_event_locked(serialized_payload, event_payload, marks)
+            self._event_added_locked(*added)
 
-            # Abia după commit: dacă tranzacția eșuează, rollback-ul anulează
-            # și ștergerea, iar un mesaj scris înainte ar anunța pierderea unor
-            # evenimente care sunt încă în coadă.
-            self._reported.committed(change)
-            if dropped:
-                self.logger.warning(
-                    "Event spool reached capacity (max=%d): dropped %d oldest event(s).",
-                    self.max_events,
-                    dropped,
-                )
+    def enqueue_found(
+        self,
+        event_payload: Dict[str, Any],
+        marks: Optional[ChangeMarks],
+        known_before: Optional[KnownFile],
+    ) -> bool:
+        """
+        Pune în coadă un fișier găsit la scanare. False dacă nu e nimic de raportat.
+
+        known_before e ce întorcea known_file() înainte de citirea fișierului. Dacă
+        evidența spune acum altceva, monitorul live a raportat calea în timpul
+        citirii, iar rezultatul lui poate fi mai nou. Dacă rezultatul e cel știut, se
+        scriu doar semnele, ca scanarea următoare să nu mai citească fișierul.
+
+        Verificarea și adăugarea se fac sub același lacăt: între ele, alt fir nu
+        poate raporta calea.
+        """
+        file_path = event_payload.get("file_path")
+        hash_status = event_payload.get("hash_status")
+        if not isinstance(file_path, str) or not isinstance(hash_status, str):
+            raise ValueError("file_path or hash_status is missing or not a string")
+        found = (hash_status, event_payload.get("sha256"))
+        serialized_payload = json.dumps(event_payload, ensure_ascii=False)
+
+        with self._lock:
+            with self._write_transaction_locked("Could not enqueue found file"):
+                known = known_files.find(self._connection, file_path)
+                if known is not None:
+                    if known != known_before:
+                        return False
+                    if (known.hash_status, known.sha256) == found:
+                        if marks is not None and marks != known.marks:
+                            known_files.refresh_marks(self._connection, file_path, marks)
+                        return False
+                added = self._add_event_locked(serialized_payload, event_payload, marks)
+            self._event_added_locked(*added)
+        return True
+
+    def _add_event_locked(
+        self,
+        serialized_payload: str,
+        event_payload: Dict[str, Any],
+        marks: Optional[ChangeMarks],
+    ) -> Tuple[int, TableChange]:
+        """
+        Scrie evenimentul și rândurile lui în tranzacția deschisă de apelant.
+
+        Întoarce ce primește _event_added_locked() după commit.
+        """
+        now = self._clock()
+        self._connection.execute(
+            "INSERT INTO event_spool (payload) VALUES (?)",
+            (serialized_payload,),
+        )
+        (row_id,) = self._connection.execute("SELECT last_insert_rowid()").fetchone()
+        rows_added = self._reported.add(self._connection, row_id, event_payload, now)
+        known_files.remember(self._connection, row_id, event_payload, marks)
+        dropped = self._evict_oldest_if_full_locked(now)
+        return dropped, self._reported.make_room(self._connection, rows_added, now)
+
+    def _event_added_locked(self, dropped: int, change: TableChange) -> None:
+        """
+        Numără și anunță ce s-a șters la o adăugare, abia după commit.
+
+        Dacă tranzacția eșuează, rollback-ul anulează și ștergerea, iar un mesaj
+        scris înainte ar anunța pierderea unor evenimente care sunt încă în coadă.
+        """
+        self._reported.committed(change)
+        if dropped:
+            self.logger.warning(
+                "Event spool reached capacity (max=%d): dropped %d oldest event(s).",
+                self.max_events,
+                dropped,
+            )
 
     @contextmanager
     def _write_transaction_locked(self, failure: str) -> Iterator[None]:

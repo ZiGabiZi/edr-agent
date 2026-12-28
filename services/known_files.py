@@ -131,6 +131,17 @@ def remember(
     )
 
 
+def refresh_marks(
+    connection: sqlite3.Connection, event_path: str, marks: ChangeMarks
+) -> None:
+    """Fișierul a fost recitit și are conținutul știut: se schimbă doar semnele."""
+    connection.execute(
+        "UPDATE known_files SET file_size = ?, modified_at = ?, changed_at = ?, "
+        "file_id = ?, usn = ? WHERE path_key = ?",
+        (*marks, _path_key(event_path)),
+    )
+
+
 def confirm(connection: sqlite3.Connection, spool_id: int) -> None:
     """Serverul a acceptat evenimentul, chiar dacă fusese deja scos din coada plină."""
     connection.execute(
