@@ -40,7 +40,7 @@ nimic.
 | `hash_status`, pe agent | s-a putut calcula amprenta? | `ok`, `unstable`, `unreadable`, `too_large`, `vanished`, `skipped_capacity`, `skipped_shutdown` | livrat |
 | dispoziția de la T0 | ce spun sursele externe despre amprentă? | `known_malicious`, `known_software`, `both_axes`, `unknown`, `reputation_unavailable` | livrat (`METRICS.md` §3.5) |
 | banda de la T0 | se închide aici sau urcă? | `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat (`METRICS.md` §3.7) |
-| închiderea prin verdict | există deja un verdict valabil pentru agentul acesta? | `close_verdict` (§5.2) | definit; se scrie separat de bandă |
+| închiderea prin verdict | există deja un verdict valabil pentru agentul acesta? | `close_verdict` (§5.2) | livrat; se scrie separat de bandă |
 | starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
 | verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; pe fluxul serverului, la T1, din v13 |
 | categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic`, `fără referință` | definit (`METRICS.md` §4.2) |
@@ -528,13 +528,14 @@ Fiecare eveniment care poartă perechea primește la final starea ei.
 | `notat_T3` | `nedecis_tehnic` | scanarea YARA n-a reușit, iar structura singură nu atinge `θ` (§3.2) |
 | `nedecis_tehnic`, din lipsa dovezii | `cerut_Tk` | un agent nou raportează amprenta (§5.8) |
 | `nedecis_sub_politica`, din refuzul agenților | `cerut_Tk` | un agent care n-a fost întrebat raportează amprenta (§5.8) |
-| `inchis` din T1 sau T2 | `cerut_T3` | a doua dovadă o contrazice pe prima (§5.2) |
+| `inchis` din T1 sau T2 | `cerut_T3` | o altă dovadă o contrazice pe prima; sau doi agenți cu alt extractor au dat aceeași dovadă, iar din ea nu iese un verdict (§5.2) |
 | `inchis` din T1 sau T2 | `nedecis_sub_politica` | la fel, dar plafonul serverului nu permite T3 |
 | `inchis` doar de reputație | `cerut_Tk` | o vedere nouă pe care banda o trimite la analiză (§5.8) |
 | `notat_Tk` | `inchis` | intervalul nu mai traversează pragul (§4.1) |
 | `notat_Tk` | `cerut_Tk` | o treaptă următoare utilă (§4.4) |
 | `notat_Tk` | `nedecis_sub_politica` | plafonul serverului e atins |
 | `nedecis_sub_politica`, din plafonul serverului | `cerut_Tk` | plafonul serverului urcă și permite treapta următoare (§5.5) |
+| `nedecis_sub_politica`, din plafonul serverului | `inchis` | doi agenți cu alt extractor au dat aceeași dovadă, iar din ea iese un verdict (§5.2) |
 
 **Abținerea** din criteriul 5 e doar `nedecis_sub_politica`. Eșecurile tehnice
 au categoria lor (`METRICS.md` §4.2) și nu se adună la abțineri.
@@ -599,6 +600,17 @@ sprijină pragurile deja fixate (`METRICS.md` §3.7).
   serverul o verifică singur. Din el serverul recalculează și vectorul, deci află
   ce agent a greșit și îl scrie în jurnal. Dacă plafonul nu permite T3,
   conținutul rămâne `nedecis_sub_politica`.
+- **Doi agenți de acord cântăresc mai mult decât primul,** precizat pe 28
+  decembrie 2026. Cât parcul are două versiuni de extractor, a doua și a treia
+  dovadă pot fi la fel între ele, dar necomparabile cu prima. Decide atunci prima
+  dovadă, în ordinea sosirii, pe care au dat-o la fel doi agenți; cât nu există
+  una, decide prima sosită. Dacă dovada celor doi duce la un verdict, el e
+  confirmat, pentru tot parcul. Dacă nu duce, verdictul dat de prima se retrage,
+  iar conținutul trece în `cerut_T3` sau, dacă plafonul nu permite, în
+  `nedecis_sub_politica`. Altfel un singur agent, cu o versiune inventată, și-ar
+  ține verdictul în viață împotriva tuturor celorlalți. Retragerea se scrie în
+  jurnal, dar nu e o contradicție și nu se numără ca una. O contradicție are
+  întâietate: cât există, nu decide nicio dovadă.
 - **Contradicțiile se numără separat.** Între agenți cinstiți, cu același
   extractor, numărul e zero prin construcție; orice valoare peste zero se explică
   înainte ca rularea să fie publicată.
