@@ -874,7 +874,7 @@ convenție, și se păstrează și aici.
 
 | Măsurătoare | Ce descrie |
 |---|---|
-| `settle_wait_ms` | latența introdusă de detecția stabilizării |
+| `settle_wait_ms` | latența introdusă de detecția stabilizării; lipsește la un fișier găsit de scanare |
 | `hash_duration_ms` | costul de citire al treptei T0 |
 | latență per treaptă | timpul până la verdict, pe fiecare treaptă |
 
@@ -1380,7 +1380,8 @@ greșit, iar responsabilitatea e a celui care a publicat-o.
   tranziției până la `partial -> active`. Regula e aceeași pentru **rafala care
   a umplut bufferul Windows**: acolo supravegherea n-a fost întreruptă, dar
   notificările adunate s-au pierdut, iar o rafală lungă pierde și după prima
-  semnalare. Numărul fișierelor pierdute nu se știe. Pe fir cele două cazuri
+  semnalare. Numărul fișierelor pierdute nu se știe; scanarea care urmează le
+  găsește doar pe cele rămase pe disc (`file_found`). Pe fir cele două cazuri
   arată la fel; cauza, directorul și ora la care agentul a observat pierderea
   sunt în logul lui, care se păstrează cu rularea. Evenimentul e emis de server
   la schimbarea câmpului `monitoring` din heartbeat și e persistat cu eticheta
@@ -1402,6 +1403,20 @@ greșit, iar responsabilitatea e a celui care a publicat-o.
   n-o poate falsifica: de exemplu un fișier-momeală creat de server, al cărui
   eveniment trebuie să apară într-o fereastră cunoscută. E direcție viitoare,
   nu mecanism existent.
+- **fișierele găsite de scanarea zonei** (29 decembrie 2026): câte evenimente
+  `file_found` are rularea și pe ce endpoint-uri. Le numără blocul `found_by_scan`
+  din răspunsul metricii; dacă blocul lipsește, se numără din evenimentele rulării.
+  - **Scanarea rămâne pornită în măsurători,** ca să se măsoare agentul care se
+    livrează. Predicția e zero: zona se golește înainte de pornirea agentului, iar
+    fișierele intră după, ca în `masuratoare-2.5-parc-esalonat-r2`.
+  - **Ce arată unul:** pe un fișier din plan, că monitorul live l-a ratat; pe unul din
+    afara planului, că zona n-a fost goală. Endpoint-ul se exclude sau se declară
+    lângă cifră, ca unul nesupravegheat.
+  - **De ce se numără separat.** Un `file_found` intră în cifre ca orice eveniment de
+    fișier. Un fișier raportat de două ori intră deci de două ori în numitor, iar
+    dovada lui T1 pleacă o singură dată: protocolul ar părea mai ieftin decât e.
+  - **Trecerea de fiecare oră** n-ar apuca să ruleze pe un endpoint pornit câteva
+    minute, deci pre-înregistrarea fixează și o trecere la sfârșitul fiecăruia.
 
 **Din 1.4, prima jumătate a listei călătorește cu cifra.** Răspunsul rutei de
 metrică poartă pe prima poziție blocul `run`, cu eticheta, sursa ei, ora

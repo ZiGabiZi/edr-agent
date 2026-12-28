@@ -687,6 +687,14 @@ Hotărât pe 22 decembrie 2026:
 - **Un agent are cel mult 8 cereri deschise.** Restul conținuturilor așteaptă pe
   server. Așteptarea nu e eșec: la o copiere mare de fișiere, cele peste plafon ar
   pica altfel doar fiindcă au sosit deodată.
+- **Fișierele văzute live au întâietate** (29 decembrie 2026). Dintre cererile care
+  așteaptă, pleacă întâi cele pentru conținuturi pe care agentul le-a raportat live,
+  apoi cele pentru conținuturi știute doar din scanarea zonei (`file_found`). În
+  fiecare grupă, întâi cele mai vechi. Prima scanare a unei mașini poate lăsa mii de
+  cereri în așteptare, iar la probă plecau cam două pe secundă: după 10.000 de fișiere
+  necunoscute, unul nou ar fi așteptat peste o oră. Costul: cât timp apar fișiere noi
+  fără pauză, cele din scanare așteaptă, iar după 7 zile conținutul lor poate rămâne
+  nedecis (§5.3).
 - **O cerere expiră după 30 de intervale,** adică 5 minute la cadența de 10
   secunde. Agentul servește cererile pe rând, iar un calcul poate dura 30 de
   secunde (§7), deci 8 cereri pot cere 4 minute. Exemplul de dinainte, 3 intervale,
