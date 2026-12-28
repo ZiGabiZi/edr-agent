@@ -16,10 +16,13 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 from uuid import uuid4
 
+from services.known_files import ChangeMarks
 from services.path_encoding import encode_path
 
 
-FileEventCallback = Callable[[Dict[str, str]], None]
+# Payload-ul evenimentului și semnele fișierului, citite înaintea conținutului. Semnele
+# nu pleacă pe fir; sunt None dacă fișierul n-are amprentă sau dacă nu s-au putut citi.
+FileEventCallback = Callable[[Dict[str, Any], Optional[ChangeMarks]], None]
 
 # Treapta la care se inchide un eveniment de fisier. Azi exista una singura:
 # amprenta pleaca, continutul nu. Constanta e aici, nu literala la apel, ca

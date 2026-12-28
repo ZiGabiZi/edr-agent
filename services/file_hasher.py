@@ -44,7 +44,9 @@ import time
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional, Protocol, Tuple
 
+from services.change_marks import read_change_marks
 from services.file_event import FileEventCallback, build_file_event_payload
+from services.known_files import ChangeMarks
 from services.settle_tracker import PendingFile, SettleTracker
 
 
@@ -131,7 +133,14 @@ class HashSubmitter(Protocol):
 class _HashOutcome:
     """Rezultatul unei încercări de hashing. Structură pasivă, fără logică."""
 
-    __slots__ = ("sha256", "hash_status", "file_size", "duration_ms", "changed")
+    __slots__ = (
+        "sha256",
+        "hash_status",
+        "file_size",
+        "duration_ms",
+        "changed",
+        "marks",
+    )
 
     def __init__(
         self,
@@ -140,6 +149,7 @@ class _HashOutcome:
         file_size: Optional[int] = None,
         duration_ms: Optional[int] = None,
         changed: bool = False,
+        marks: Optional[ChangeMarks] = None,
     ):
         self.sha256 = sha256
         self.hash_status = hash_status
@@ -148,6 +158,8 @@ class _HashOutcome:
         # True doar când verificarea dublă a prins o schimbare: singurul caz în
         # care fișierul merită reintrodus, nu raportat.
         self.changed = changed
+        # Numai la 'ok': fără amprentă, fișierul trebuie oricum recitit la scanare.
+        self.marks = marks
 
 
 class FileHasher:
@@ -216,7 +228,7 @@ class FileHasher:
         self._hash_deadline: Optional[float] = None
 
         # Atinsă exclusiv de pe firul hasher-ului; fără lacăt, ca la releaser.
-        self._retry: List[Tuple[Dict[str, Any], int]] = []
+        self._retry: List[Tuple[Dict[str, Any], int, Optional[ChangeMarks]]] = []
 
     # ---------------------------------------------------------------- intrare
 
@@ -472,9 +484,9 @@ class FileHasher:
         self._retry = []
         emitted = 0
 
-        for payload, attempts in pending_retries:
+        for payload, attempts, marks in pending_retries:
             emitted += self._emit(
-                payload, attempts if fresh else self.max_emit_attempts - 1
+                payload, attempts if fresh else self.max_emit_attempts - 1, marks
             )
 
         return emitted
@@ -517,7 +529,7 @@ class FileHasher:
                 return 0
 
         attempts = self.max_emit_attempts - 1 if final_attempt else 0
-        return self._emit(self._build(pending, outcome), attempts)
+        return self._emit(self._build(pending, outcome), attempts, outcome.marks)
 
     # ------------------------------------------------------------------ hash
 
@@ -544,6 +556,9 @@ class FileHasher:
             # fișierul nu a fost citit niciodată.
             return _HashOutcome("too_large", file_size=before.st_size)
 
+        # Înaintea conținutului: o schimbare de după ele se vede la scanare ca semne
+        # diferite. Citite după, ar ascunde o scriere făcută în timpul citirii.
+        marks = read_change_marks(file_path)
         digest = hashlib.sha256()
         started = self._clock()
 
@@ -612,6 +627,7 @@ class FileHasher:
             sha256=digest.hexdigest(),
             file_size=after.st_size,
             duration_ms=duration_ms,
+            marks=marks,
         )
 
     # --------------------------------------------------------------- emitere
@@ -630,7 +646,12 @@ class FileHasher:
             hash_duration_ms=outcome.duration_ms,
         )
 
-    def _emit(self, payload: Dict[str, Any], attempts_so_far: int) -> int:
+    def _emit(
+        self,
+        payload: Dict[str, Any],
+        attempts_so_far: int,
+        marks: Optional[ChangeMarks] = None,
+    ) -> int:
         """
         O încercare de livrare. Payload-ul se construiește o singură dată și se
         reține ca atare între reîncercări, deci client_event_id rămâne stabil —
@@ -638,7 +659,7 @@ class FileHasher:
         a apucat să producă efecte parțiale înainte să eșueze.
         """
         try:
-            self.event_callback(payload)
+            self.event_callback(payload, marks)
         except Exception as error:
             attempts = attempts_so_far + 1
 
@@ -652,7 +673,7 @@ class FileHasher:
                     error,
                 )
             else:
-                self._retry.append((payload, attempts))
+                self._retry.append((payload, attempts, marks))
                 self.logger.warning(
                     "Could not report %s event for file %s "
                     "(attempt %d of %d), will retry: %s",

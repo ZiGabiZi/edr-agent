@@ -31,6 +31,7 @@ Ce e diferit la testele de aici, și de ce merită știut înainte de a le ating
 
 import hashlib
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -39,6 +40,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 import agent
+from services.change_marks import read_change_marks
 from services.event_spool import EventSpool
 from services.path_encoding import decode_path
 
@@ -178,6 +180,21 @@ class FilePipelineEndToEndTests(unittest.TestCase):
         self.assertEqual(event["hash_status"], "ok")
         self.assertEqual(event["sha256"], hashlib.sha256(content).hexdigest())
         self.assertEqual(event["file_size"], len(content))
+
+    @unittest.skipUnless(sys.platform == "win32", "semnele se citesc doar din Windows")
+    def test_the_marks_of_a_reported_file_are_remembered(self) -> None:
+        """Un fișier raportat și neatins are în evidență chiar semnele de pe disc."""
+        self._start_monitor()
+        path = self.watched_dir / "raport.bin"
+        path.write_bytes(b"continut")
+
+        event = self._wait_for_events(1)[0]
+
+        known = self.spool.known_file(str(path))
+        assert known is not None
+        self.assertEqual(known.sha256, event["sha256"])
+        self.assertIsNotNone(known.marks)
+        self.assertEqual(known.marks, read_change_marks(str(path)))
 
     def test_the_hash_is_of_the_final_content_not_an_intermediate_state(self) -> None:
         """

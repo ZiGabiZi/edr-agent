@@ -33,6 +33,7 @@ from services.disclosure_intake import MAX_LISTED_REQUESTS, DisclosureIntake
 from services.disclosure_request import DisclosureRequest
 from services.disclosure_worker import DisclosureWorker
 from services.event_spool import EventSpool, EventSpoolError
+from services.file_event import FileEventCallback
 from services.path_encoding import encode_path
 from tests.test_heartbeat_payload import _loop_isolated_from_the_network
 
@@ -394,14 +395,14 @@ class RunAgentTests(unittest.TestCase):
         ]
         return [self.request] if self.request["client_event_id"] in reported else []
 
-    def report_the_file(self, config: Any, callback: Callable[[Dict], None]) -> None:
+    def report_the_file(self, config: Any, callback: FileEventCallback) -> None:
         callback({
             "event_type": "file_created",
             "client_event_id": self.request["client_event_id"],
             "file_path": encode_path(str(self.file)),
             "sha256": self.request["sha256"],
             "file_size": len(self.CONTENT),
-        })
+        }, None)
 
     def run_agent(
         self,

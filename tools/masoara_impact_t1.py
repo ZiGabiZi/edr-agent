@@ -58,6 +58,7 @@ from services.disclosure_request import DisclosureRequest  # noqa: E402
 from services.disclosure_worker import DisclosureWorker  # noqa: E402
 from services.event_spool import EventSpool  # noqa: E402
 from services.file_hasher import FileHasher  # noqa: E402
+from services.known_files import ChangeMarks  # noqa: E402
 from services.path_encoding import encode_path  # noqa: E402
 from services.reported_events import DEFAULT_MAX_REPORTED_ROWS  # noqa: E402
 from services.settle_tracker import PendingFile, SettleTracker  # noqa: E402
@@ -178,9 +179,9 @@ class Round:
             "asteptare_t1_ms": percentiles(self._answer_ms),
         }
 
-    def _report(self, payload: Dict[str, Any]) -> None:
+    def _report(self, payload: Dict[str, Any], marks: Optional[ChangeMarks]) -> None:
         started = time.perf_counter()
-        self._spool.enqueue(payload)
+        self._spool.enqueue(payload, marks)
         spent = (time.perf_counter() - started) * 1000
         if self._closed:
             return

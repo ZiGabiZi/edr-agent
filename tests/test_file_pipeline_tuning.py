@@ -142,7 +142,7 @@ class WiringTests(unittest.TestCase):
             agent_instance_id="incarnation-test",
             monitored_directories=[],
             recursive_monitoring=False,
-            event_callback=lambda payload: None,
+            event_callback=lambda payload, marks: None,
             **kwargs,
         )
 
@@ -214,7 +214,7 @@ class ConfigToMonitorTests(unittest.TestCase):
             "recursive_monitoring": False,
         }
         config.update(tunables)
-        agent.start_file_monitoring(config, lambda payload: None)
+        agent.start_file_monitoring(config, lambda payload, marks: None)
 
     def test_every_configured_tunable_reaches_the_monitor(self) -> None:
         self._start(

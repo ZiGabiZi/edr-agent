@@ -23,9 +23,11 @@ from services.disclosure_intake import DisclosureIntake
 from services.disclosure_worker import DisclosureWorker
 from services.event_dispatcher import EventDispatcher
 from services.event_spool import EventSpool, EventSpoolError
+from services.file_event import FileEventCallback
 from services.file_monitor import FileMonitor, FileMonitorError
 from services.heartbeat_pace import HeartbeatPace
 from services.incarnation import process_instance_id
+from services.known_files import ChangeMarks
 from services.backoff import HeartbeatBackoffController
 from services.config_loader import ConfigError, load_config
 from services.stop_signal import StopSignal
@@ -348,7 +350,7 @@ def build_heartbeat_payload(
 def build_file_event_callback(
     spool: EventSpool,
     dispatcher: EventDispatcher,
-) -> Callable[[Dict[str, Any]], None]:
+) -> FileEventCallback:
     """
     Construiește callback-ul apelat de FileMonitor pentru fiecare eveniment de fișier.
 
@@ -360,8 +362,10 @@ def build_file_event_callback(
       - thread-ul observer-ului nu mai este blocat de timeout-uri HTTP (până
         la 5s per eveniment în implementarea anterioară).
     """
-    def file_event_callback(event_payload: Dict[str, Any]) -> None:
-        spool.enqueue(event_payload)
+    def file_event_callback(
+        event_payload: Dict[str, Any], marks: Optional[ChangeMarks]
+    ) -> None:
+        spool.enqueue(event_payload, marks)
         dispatcher.wake()
 
     return file_event_callback
@@ -1063,7 +1067,7 @@ FILE_PIPELINE_CONFIG_TO_PARAMETER = {
 
 def start_file_monitoring(
     config: Dict[str, Any],
-    event_callback: Callable[[Dict[str, Any]], None],
+    event_callback: FileEventCallback,
 ) -> Optional[FileMonitor]:
     """
     Instanțiază și pornește FileMonitor pe baza configurației agentului.

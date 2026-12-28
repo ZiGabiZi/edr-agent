@@ -142,7 +142,7 @@ class DirectoryCoverageTests(unittest.TestCase):
             agent_instance_id="11111111-2222-3333-4444-555555555555",
             monitored_directories=directories,
             recursive_monitoring=False,
-            event_callback=lambda payload: None,
+            event_callback=lambda payload, marks: None,
             logger=_SILENT,
         )
         self.monitor.start()
@@ -199,7 +199,7 @@ class LostDirectoryTests(unittest.TestCase):
             agent_instance_id="11111111-2222-3333-4444-555555555555",
             monitored_directories=[self.kept, self.doomed],
             recursive_monitoring=False,
-            event_callback=lambda payload: None,
+            event_callback=lambda payload, marks: None,
             logger=_SILENT,
         )
         self.monitor.start()
@@ -302,7 +302,7 @@ class _RealMonitorCase(unittest.TestCase):
             agent_instance_id="11111111-2222-3333-4444-555555555555",
             monitored_directories=directories,
             recursive_monitoring=False,
-            event_callback=self.events.append,
+            event_callback=lambda payload, marks: self.events.append(payload),
             logger=_SILENT,
             quiet_seconds=0.1,
             max_wait_seconds=1.0,
@@ -615,7 +615,7 @@ class LossDeliveryTests(unittest.TestCase):
             agent_instance_id="11111111-2222-3333-4444-555555555555",
             monitored_directories=[self.kept, self.doomed],
             recursive_monitoring=False,
-            event_callback=lambda payload: None,
+            event_callback=lambda payload, marks: None,
             logger=_SILENT,
             recovery_poll_seconds=3600,
         )
@@ -747,7 +747,7 @@ class PipelineAliveTests(unittest.TestCase):
             agent_instance_id="11111111-2222-3333-4444-555555555555",
             monitored_directories=[self.directory.name],
             recursive_monitoring=False,
-            event_callback=lambda payload: None,
+            event_callback=lambda payload, marks: None,
             logger=_SILENT,
         )
 

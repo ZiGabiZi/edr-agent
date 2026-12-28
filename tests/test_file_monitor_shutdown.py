@@ -93,7 +93,7 @@ def _make_monitor(clock: FakeClock, **stage_kwargs) -> Tuple[FileMonitor, Stages
         agent_instance_id="incarnation-test",
         monitored_directories=[],
         recursive_monitoring=False,
-        event_callback=lambda payload: None,
+        event_callback=lambda payload, marks: None,
         logger=logging.getLogger("test.monitor"),
         clock=clock,
     )

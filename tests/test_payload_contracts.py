@@ -494,7 +494,7 @@ class FileEventWiringTests(unittest.TestCase):
         )
         hasher = FileHasher(
             tracker=tracker,
-            event_callback=captured.append,
+            event_callback=lambda payload, marks: captured.append(payload),
             agent_id=config["agent_id"],
             agent_instance_id=config["agent_instance_id"],
             logger=logging.getLogger("test"),

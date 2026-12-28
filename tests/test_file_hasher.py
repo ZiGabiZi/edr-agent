@@ -34,9 +34,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
+from unittest.mock import patch
 
 from services.file_hasher import FileHasher
+from services.known_files import ChangeMarks
 from services.settle_tracker import PendingFile, SettleTracker
 
 
@@ -75,9 +77,11 @@ class FlakyCallback:
     def __init__(self, fail_times: int = 0):
         self.fail_times = fail_times
         self.calls: List[dict] = []
+        self.marks: List[Optional[ChangeMarks]] = []
 
-    def __call__(self, payload: dict) -> None:
+    def __call__(self, payload: dict, marks: Optional[ChangeMarks]) -> None:
         self.calls.append(payload)
+        self.marks.append(marks)
         if len(self.calls) <= self.fail_times:
             raise OSError("simulated spool failure")
 
@@ -418,6 +422,92 @@ class FailureStatusTests(TempFileTestCase):
         self.assertEqual(callback.calls[0]["hash_status"], "unreadable")
 
 
+class ChangeMarksTests(TempFileTestCase):
+    """După semne, o scanare hotărăște dacă mai citește fișierul amprentat aici."""
+
+    MARKS = ChangeMarks(4, 100, 100, "volum-fisier", 7)
+
+    def hash_with_marks(self, path: str, marks: Any, **limits: Any) -> FlakyCallback:
+        callback = FlakyCallback()
+        _, hasher = _make_hasher(callback, **limits)
+        hasher.submit(_pending(path))
+        with patch("services.file_hasher.read_change_marks", return_value=marks):
+            self.assertEqual(hasher.process_once(), 1)
+        return callback
+
+    def test_the_marks_are_read_before_the_content(self) -> None:
+        """
+        O scriere din timpul citirii poate scăpa de verificarea dublă. Cu semnele
+        citite după conținut, ea ar fi deja în ele, iar fișierul ar părea știut
+        cu amprenta conținutului vechi.
+        """
+        path = self.write("proba.exe", b"date")
+        steps: List[str] = []
+        real_open = builtins.open
+
+        def recording_open(target, *args, **kwargs):
+            if str(target) == path:
+                steps.append("continut")
+            return real_open(target, *args, **kwargs)
+
+        def recording_marks(target: str) -> ChangeMarks:
+            self.assertEqual(target, path)
+            steps.append("semne")
+            return self.MARKS
+
+        _, hasher = _make_hasher(FlakyCallback())
+        hasher.submit(_pending(path))
+        with (
+            patch("services.file_hasher.read_change_marks", recording_marks),
+            patch.object(builtins, "open", recording_open),
+        ):
+            hasher.process_once()
+
+        self.assertEqual(steps, ["semne", "continut"])
+
+    def test_a_retried_delivery_keeps_the_marks(self) -> None:
+        path = self.write("proba.exe", b"date")
+        callback = FlakyCallback(fail_times=1)
+        _, hasher = _make_hasher(callback)
+        hasher.submit(_pending(path))
+
+        with patch("services.file_hasher.read_change_marks", return_value=self.MARKS):
+            with self.assertLogs("test.hasher", level="WARNING"):
+                hasher.process_once()
+        hasher.process_once()
+
+        self.assertEqual(callback.marks, [self.MARKS, self.MARKS])
+
+    def test_without_marks_the_file_is_still_reported(self) -> None:
+        path = self.write("proba.exe", b"date")
+
+        callback = self.hash_with_marks(path, None)
+
+        self.assertEqual(callback.calls[0]["hash_status"], "ok")
+        self.assertEqual(callback.marks, [None])
+
+    def test_without_a_hash_there_are_no_marks(self) -> None:
+        """Cu semne, un fișier necitit ar părea știut și n-ar mai fi încercat."""
+        path = self.write("proba.exe", b"date")
+
+        with self.subTest("too_large"):
+            callback = self.hash_with_marks(path, self.MARKS, max_file_size_bytes=3)
+            self.assertEqual(callback.calls[0]["hash_status"], "too_large")
+            self.assertEqual(callback.marks, [None])
+
+        with self.subTest("unstable"):
+            with _rewritten_after_the_first_chunk(path, b"alt continut"):
+                callback = self.hash_with_marks(path, self.MARKS, max_reintroductions=0)
+            self.assertEqual(callback.calls[0]["hash_status"], "unstable")
+            self.assertEqual(callback.marks, [None])
+
+        with self.subTest("unreadable"):
+            with patch.object(builtins, "open", side_effect=PermissionError):
+                callback = self.hash_with_marks(path, self.MARKS)
+            self.assertEqual(callback.calls[0]["hash_status"], "unreadable")
+            self.assertEqual(callback.marks, [None])
+
+
 class CapacityTests(TempFileTestCase):
     """La presiune se degradează, nu se aruncă — ca la SettleTracker."""
 
@@ -704,7 +794,7 @@ class WorkerThreadTests(TempFileTestCase):
         captured: List[dict] = []
         arrived = threading.Event()
 
-        def callback(payload: dict) -> None:
+        def callback(payload: dict, marks: Optional[ChangeMarks]) -> None:
             captured.append(payload)
             arrived.set()
 
@@ -726,7 +816,7 @@ class WorkerThreadTests(TempFileTestCase):
         self.assertEqual(captured[0]["sha256"], hashlib.sha256(content).hexdigest())
 
     def test_the_loop_survives_an_unexpected_exception(self) -> None:
-        _, hasher = _make_hasher(lambda payload: None, poll_seconds=0.01)
+        _, hasher = _make_hasher(lambda payload, marks: None, poll_seconds=0.01)
         calls = {"count": 0}
 
         def exploding_pass() -> int:
