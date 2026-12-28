@@ -41,7 +41,7 @@ nimic.
 | dispoziția de la T0 | ce spun sursele externe despre amprentă? | `known_malicious`, `known_software`, `both_axes`, `unknown`, `reputation_unavailable` | livrat (`METRICS.md` §3.5) |
 | banda de la T0 | se închide aici sau urcă? | `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat (`METRICS.md` §3.7) |
 | închiderea prin verdict | există deja un verdict valabil pentru agentul acesta? | `close_verdict` (§5.2) | livrat; se scrie separat de bandă |
-| starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
+| starea pe hash | unde e conținutul pe scară? | §5.1 | livrat la T1, din v13; restul stărilor, definit |
 | verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; pe fluxul serverului, la T1, din v13 |
 | categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic`, `fără referință` | definit (`METRICS.md` §4.2) |
 

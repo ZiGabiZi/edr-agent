@@ -24,7 +24,7 @@ Lucrare de licență.
 | Treaptă | Ce pleacă de pe endpoint | Ce poate decide serverul | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap pe un singur calculator; nemăsurată încă pe parc |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap, local și pe laborator; nemăsurată încă pe parc |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta verificată de server | verdictul complet | proiectată |
 
@@ -474,11 +474,16 @@ curată a repo-ului.
 **Comentariile explică ce s-ar strica altfel.** Multe docstring-uri conțin lanțul
 de eșec concret pe care linia respectivă îl previne, nu o parafrazare a codului.
 
-**Canalul T1 e probat cap la cap, local.** Serverul și agenții reali au rulat pe
-același calculator, fiecare în procesul lui, cu fișiere inofensive: de la fișierul nou
-la verdict, confirmarea lui de alt agent și închiderea sosirilor următoare. Proba a
-cuprins fișiere șterse sau schimbate, opriri în mijlocul calculului și agenți care nu
-răspund, aceștia cu termene scurtate. Nu acoperă serverul pe Linux și rețeaua reală.
+**Canalul T1 e probat cap la cap, local și pe laborator.** Întâi, serverul și agenții
+reali au rulat pe același calculator, fiecare în procesul lui, cu fișiere inofensive:
+de la fișierul nou la verdict, confirmarea lui de alt agent și închiderea sosirilor
+următoare. Proba a cuprins fișiere șterse sau schimbate, opriri în mijlocul calculului
+și agenți care nu răspund, aceștia cu termene scurtate.
+
+Apoi, cu serverul pe un VM Linux și agentul pe două endpoint-uri Windows, cu termenele
+la durata lor: rețeaua tăiată, agentul oprit brusc, serverul repornit cu o cerere
+deschisă și un fișier de 170 MiB. Amândouă sunt probe funcționale, fără mostre reale.
+Cât costă T1 pe tot parcul rămâne de măsurat.
 
 **Verificare manuală pe două mașini** (server într-un VM, agent pe gazdă), cu
 un plan de unsprezece scenarii: chei greșite, identități împrumutate, revocări,
