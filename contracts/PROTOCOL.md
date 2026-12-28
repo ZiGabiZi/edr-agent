@@ -39,7 +39,8 @@ nimic.
 |---|---|---|---|
 | `hash_status`, pe agent | s-a putut calcula amprenta? | `ok`, `unstable`, `unreadable`, `too_large`, `vanished`, `skipped_capacity`, `skipped_shutdown` | livrat |
 | dispoziția de la T0 | ce spun sursele externe despre amprentă? | `known_malicious`, `known_software`, `both_axes`, `unknown`, `reputation_unavailable` | livrat (`METRICS.md` §3.5) |
-| banda de la T0 | se închide aici sau urcă? | `close_verdict` (§5.2), `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat fără `close_verdict` (`METRICS.md` §3.7) |
+| banda de la T0 | se închide aici sau urcă? | `close_threat`, `close_known`, `escalate`, `inherit`, `hold` | livrat (`METRICS.md` §3.7) |
+| închiderea prin verdict | există deja un verdict valabil pentru agentul acesta? | `close_verdict` (§5.2) | definit; se scrie separat de bandă |
 | starea pe hash | unde e conținutul pe scară? | §5.1 | definit |
 | verdictul motorului | ce spune analiza? | `malițios`, `nedetectat`, `analysis_failed` | definit; pe fluxul serverului, la T1, din v13 |
 | categoria de evaluare | protocolul a spus la fel ca oracolul? | `acord`, `ratare`, `alarmă`, `abținere`, `eșec tehnic`, `fără referință` | definit (`METRICS.md` §4.2) |
@@ -550,8 +551,8 @@ primește deci în continuare `close_verdict`, iar ceilalți așteaptă confirma
 
 ### 5.2 Memoria verdictelor
 
-Un verdict obținut închide la T0 vederile următoare ale aceluiași conținut, prin
-rândul de bandă `close_verdict`, verificat înaintea dispoziției:
+Un verdict obținut închide la T0 vederile următoare ale aceluiași conținut.
+Închiderea se numește `close_verdict`:
 
 - un verdict din dovadă **T3** închide pe orice agent;
 - un verdict obținut doar din **T1 sau T2** închide doar pe agentul care a dat
@@ -565,6 +566,19 @@ ambele direcții: un fals `nedetectat`, sub relaxare (§4.2), sau un fals
 `malițios`, care ar declanșa răspunsul pe toate mașinile pentru un fișier
 legitim.
 
+**`close_verdict` se scrie separat de bandă,** hotărât pe 28 decembrie 2026,
+înaintea codului. Textul inițial îl făcea un rând al benzii, verificat înaintea
+dispoziției. Un rând nou ar fi schimbat însă politica `t0-min-1`, pe care se
+sprijină pragurile deja fixate (`METRICS.md` §3.7).
+
+- **Se verifică la fiecare vedere cu amprentă,** oricare ar fi decizia benzii. Un
+  conținut cu verdict rămâne închis și dacă apare între timp în RDS, și dacă
+  depozitul de reputație nu răspunde.
+- **Decizia benzii se scrie alături,** neschimbată.
+- **Amândouă rămân cum au fost la sosire.** Dacă o dovadă contrazice mai târziu
+  verdictul, vederile dinainte își păstrează închiderea, iar cele noi nu o mai
+  primesc.
+
 **Confirmarea**, hotărâtă pe 11 decembrie 2026:
 
 - **Contează cea primită, nu cea cerută.** Dacă agentul întrebat eșuează sau
@@ -576,7 +590,9 @@ legitim.
   (§6.3.1). La un verdict T2, și aceeași listă de regiuni, cerută după nume, și
   același plafon pe cerere (§2.3); altfel doi agenți cinstiți pot da amprente
   diferite. O diferență între versiuni nu spune nimic despre agent; serverul
-  întreabă alt agent.
+  întreabă alt agent. Precizat pe 28 decembrie 2026: la PE, `msi`, `lnk` și
+  arhive, o dovadă dată sub altă extensie se aduce întâi la aceeași clasă. Acolo
+  extensia schimbă doar steagul de nepotrivire, pe care serverul îl recalculează.
 - **Dacă două dovezi comparabile diferă,** unul dintre agenți minte sau e
   stricat, iar serverul nu poate spune care. Verdictul nu se mai folosește, iar
   conținutul trece în `cerut_T3`: fișierul întreg e singura dovadă pe care
@@ -723,7 +739,7 @@ face de fapt depinde de starea amprentei:
 | Starea amprentei | Ce se face |
 |---|---|
 | analiză în lucru (`cerut_Tk`, `notat_Tk`) | `inherit`: vederea așteaptă cererea aceea |
-| verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict` (§5.2) |
+| verdict din T3, verdict confirmat de doi agenți sau verdict obținut chiar de la agentul acesta | `close_verdict`, la orice decizie a benzii (§5.2) |
 | verdict din T1 sau T2, de la un singur alt agent, fără confirmare în lucru | i se cere și acestui agent, ca a doua dovadă, dovada treptei care a decis: vectorul T1, iar la un verdict T2 și amprentele regiunilor (§5.2) |
 | verdict din T1 sau T2, de la un singur alt agent, cu confirmarea în lucru | `inherit`: vederea așteaptă confirmarea |
 | `nedecis_sub_politica`, din plafonul serverului | rămâne nedecis, fără cerere nouă, cât plafonul nu urcă (§5.5) |

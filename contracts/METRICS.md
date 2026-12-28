@@ -641,6 +641,12 @@ golului de la §3.5.
 instantaneu de reputație, a fost scrisă înainte de bandă, sau registrul e
 murdar. Moștenire fără de la cine.
 
+**Închiderile prin verdict se numără alături, nu în tabel** (28 decembrie 2026).
+`closed_by_verdict` spune câte vederi ale rulării aveau, la sosire, un verdict
+valabil pentru agentul lor (`PROTOCOL.md` §5.2), pe decizia pe care banda a dat-o
+pentru ele. Decizia benzii nu se schimbă, deci tabelul, `stored_mismatches` și
+pragurile de mai jos rămân cele definite aici.
+
 **Corectat pe 11 decembrie 2026, înaintea oricărei rulări cu T1.** Vederea,
 evenimentul, plicul și decizia se scriu într-o singură tranzacție. Până atunci
 vederea avea commit-ul ei, înaintea evenimentului, deci o inserare picată sau un
@@ -1227,10 +1233,15 @@ emiterii cheii apar acum ca linie de bază declarată, nu ca margine de jos rupt
   rudă mai gravă a lui „zero măsurat nu e o măsurătoare": nu e zero, e cifra
   altui experiment.
 
-  Regula: numărătorul e `measured` doar dacă procesul n-a primit evenimente în
-  nicio altă rulare decât cea cerută. Altfel cifrele măsurate rămân raportate,
-  dar ca diagnostic al procesului — `measured.applies_to_numerator` e fals,
-  `measured.attribution` spune de ce, iar numărătorul revine la estimare.
+  Regula: numărătorul e `measured` doar dacă procesul n-a primit evenimente sau
+  dovezi în nicio altă rulare decât cea cerută. Altfel cifrele măsurate rămân
+  raportate, dar ca diagnostic al procesului — `measured.applies_to_numerator` e
+  fals, `measured.attribution` spune de ce, iar numărătorul revine la estimare.
+
+  **O măsurătoare parțială nu e o măsurătoare** (28 decembrie 2026). Dacă măcar
+  un eveniment sau o dovadă din cifra cerută a sosit fără încarnarea agentului ori
+  fără mărimea corpului, octeții lor lipsesc de pe canal. Suma ar ieși mai mică
+  decât traficul real, deci numărătorul revine la estimare, cu motivul alături.
 
   Consecință operațională, nu ocolibilă prin cod: **citește metrica înainte să
   deschizi altă rulare în același proces.** O măsurătoare urmată de o sesiune de
