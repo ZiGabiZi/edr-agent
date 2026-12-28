@@ -372,6 +372,9 @@ direcția de la §3.1: nicio potrivire folosită la T2 nu lipsește pe fișierul
   biblioteci, și se pre-înregistrează.
 - **Cheia verdictului** e `(sha256, clasa_extensiei, versiune_motor,
   amprenta_rulesetului, treaptă_de_dovadă)`; clasa extensiei e la §3.7.
+- **La T1 amprenta rulesetului e goală** (28 decembrie 2026). Acolo nu rulează nicio
+  regulă, deci un ruleset nou nu poate schimba verdictul și n-are de ce să-i schimbe
+  cheia. Ponderea grupului `yara`, care intră în margini, ține de versiunea motorului.
 - **Pre-înregistrarea și verdictele sunt doi pași,** în fișiere separate din
   `edr-server/measurements/`, amândoi comiși și împinși înaintea oricărei rulări
   de protocol (amendat pe 15 decembrie 2026; textul inițial punea verdictele în
@@ -662,6 +665,11 @@ Hotărât pe 22 decembrie 2026:
   era cât un singur calcul.
 - **Timpul curge de la prima trimitere** a cererii într-un răspuns la heartbeat, nu
   de când a fost creată: așteptarea de pe server nu e vina agentului.
+- **O repornire a serverului dă din nou termenul întreg** (28 decembrie 2026). El se
+  numără de la prima trimitere sau de la pornirea serverului, oricare e mai târzie:
+  cât serverul e oprit, agentul nu are cui să răspundă. E regula de la tăcerea
+  agentului (§5.3). Costul: după o repornire, un agent care nu răspunde ține
+  conținutul pe loc cu până la 5 minute în plus.
 - **Un agent oprit eșuează la 90 de secunde de tăcere,** fără să se aștepte
   expirarea.
 
