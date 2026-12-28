@@ -24,7 +24,7 @@ Lucrare de licență.
 | Treaptă | Ce pleacă de pe endpoint | Ce poate decide serverul | Stadiu |
 |---|---|---|---|
 | T0 | amprenta SHA-256 și metadatele, niciun octet de conținut | reputația amprentei, memoria parcului, un verdict deja obținut | implementată și măsurată |
-| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | agentul știe să răspundă la o cerere, cod implementat și testat; canalul prin care serverul o trimite nu există încă |
+| T1 | o descriere structurală de cel mult 128 B, fără niciun șir din fișier | indicatorii structurali | implementată și probată cap la cap pe un singur calculator; nemăsurată încă pe parc |
 | T2 | regiuni ale fișierului, cerute după nume | indicatorii pe regiunile primite | scoasă din scara implicită: la [testul offline](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/putere-1-rezultate.md) a costat mai mult decât a economisit |
 | T3 | fișierul întreg, cu amprenta verificată de server | verdictul complet | proiectată |
 
@@ -53,9 +53,9 @@ Felul în care se măsoară costul fiecărei trepte e în
   conținut a trimis.
 - **Ține minte ce fișiere a raportat**, șapte zile, ca serverul să nu poată cere
   mai târziu dovezi despre altceva.
-- **Știe să răspundă la o cerere T1**: verifică dacă are voie, recitește fișierul
-  și îi calculează descrierea ([`pdp/`](pdp/)), cu același cod pe care îl rulează
-  și serverul. Cererile încă nu ajung la el.
+- **Răspunde la cererile T1 ale serverului**: verifică dacă are voie, recitește
+  fișierul și îi calculează descrierea ([`pdp/`](pdp/)), cu același cod pe care îl
+  are și serverul.
 
 ---
 
@@ -148,12 +148,18 @@ Serverul le compară cu ce a primit el, ca cifra de divulgare să fie măsurată
 nu estimată (`contracts/METRICS.md` §7).
 
 **Treapta de divulgare.** Fiecare eveniment de fișier poartă blocul
-`disclosure`, cu treapta la care s-a oprit și octeții de conținut trimiși. Azi
-treapta e mereu `T0`, iar octeții de conținut, zero.
+`disclosure`, cu treapta la care s-a oprit și octeții de conținut trimiși. La un
+eveniment treapta e mereu `T0`, iar octeții de conținut, zero: descrierea T1 pleacă
+separat, doar la cerere.
 
-Răspunsul serverului la un eveniment poartă dispoziția de reputație și
-prevalența conținutului în parc. Agentul le primește, dar nu le folosește încă:
-nu există nimic de făcut cu ele până la treapta T1.
+**Răspunsurile la cererile de dovezi.** Pleacă la `/api/disclosures`, pe același fir
+cu evenimentele și înaintea lor, fiindcă o cerere expiră. Stau pe disc, ca
+evenimentele, până le primește serverul. Fiecare rută își așteaptă singură
+reîncercarea, deci o defecțiune la una nu o ține pe loc pe cealaltă.
+
+Răspunsul serverului la un eveniment poartă dispoziția de reputație, prevalența
+conținutului în parc și `next_action`. Agentul îl folosește doar pe ultimul: la
+`request_pending` trimite imediat un heartbeat, ca să ia cererea care îl așteaptă.
 
 ---
 
@@ -209,7 +215,7 @@ e monoton, ca o corecție NTP să nu declanșeze sau să amâne o alarmă.
 
 ## `pdp/`: un fișier descris în cel mult 128 de octeți
 
-Când amprenta nu ajunge, serverul va putea cere treapta T1: o descriere
+Când amprenta nu ajunge, serverul cere treapta T1: o descriere
 structurală a fișierului, fără niciun șir din el. `pdp/` o calculează.
 
 ```python
@@ -273,7 +279,7 @@ se descrie cu ce s-a putut citi.
 
 ## Răspunsul la o cerere T1
 
-Serverul va putea cere descrierea unui fișier la mult timp după ce a fost raportat.
+Serverul poate cere descrierea unui fișier la mult timp după ce a fost raportat.
 Între timp fișierul poate fi șters, schimbat sau blocat, iar cererea însăși poate fi
 greșită. Agentul verifică pe rând și se oprește la prima problemă:
 
@@ -321,8 +327,9 @@ cele de peste circa 30 MiB ar primi `agent_error`. Treizeci de fișiere luate di
 Windows, cel mai mare de 48,4 MiB, au durat fiecare sub 4 secunde. Amprentarea, coada și heartbeat-ul nu au fost încetinite
 măsurabil. Se poate repeta cu `tools/masoara_t1.py` și `tools/masoara_impact_t1.py`.
 
-**Stadiu.** Codul e testat, dar agentul nu-l pornește încă: lipsește canalul prin care
-serverul trimite cererea și primește răspunsul.
+**O oprire nu pierde cererea.** Dacă agentul e oprit în mijlocul calculului, serverul
+i-o trimite din nou la repornire. Un răspuns deja calculat pleacă de pe disc, fără alt
+calcul.
 
 ---
 
@@ -371,7 +378,7 @@ citește deloc), `auth_alarm_first_seconds` și `auth_alarm_repeat_seconds`.
 
 ### Testele
 
-679 de teste, fără rețea și fără server:
+794 de teste, fără rețea și fără server:
 
 ```bash
 .venv\Scripts\python.exe -m unittest discover -s tests
@@ -394,7 +401,7 @@ Defender le ia drept malware.
 | `enrollment_secret` | secret comun de înrolare | da, la instalare; se șterge după prima folosire |
 | `agent_key` | cheia proprie, emisă de server | **nu** — stare locală, permisiuni restrânse |
 | `agent_id` | identitatea, derivată o dată și înghețată | **nu** |
-| `event_spool.db` | coada persistentă și tabela fișierelor raportate | **nu** |
+| `event_spool.db` | evenimentele și răspunsurile netrimise, plus tabela fișierelor raportate | **nu** |
 | `agent.log` | jurnal rotativ | **nu** |
 
 Împărțirea asta e ce face desfășurarea pe mai multe endpoint-uri posibilă dintr-o
@@ -467,6 +474,12 @@ curată a repo-ului.
 **Comentariile explică ce s-ar strica altfel.** Multe docstring-uri conțin lanțul
 de eșec concret pe care linia respectivă îl previne, nu o parafrazare a codului.
 
+**Canalul T1 e probat cap la cap, local.** Serverul și agenții reali au rulat pe
+același calculator, fiecare în procesul lui, cu fișiere inofensive: de la fișierul nou
+la verdict, confirmarea lui de alt agent și închiderea sosirilor următoare. Proba a
+cuprins fișiere șterse sau schimbate, opriri în mijlocul calculului și agenți care nu
+răspund, aceștia cu termene scurtate. Nu acoperă serverul pe Linux și rețeaua reală.
+
 **Verificare manuală pe două mașini** (server într-un VM, agent pe gazdă), cu
 un plan de unsprezece scenarii: chei greșite, identități împrumutate, revocări,
 restarturi de server, payload-uri invalide injectate direct în coadă.
@@ -502,8 +515,8 @@ cunoscută:
    (`unstable` față de `skipped_capacity` / `skipped_shutdown`), fără de care
    metrica de divulgare n-ar putea spune care parte a golului aparține metodei.
 
-7. **Treapta T1 ca afirmație verificabilă.** Vectorul pe care agentul îl va
-   trimite e calculat de același cod pe care serverul îl rulează pe fișierul
+7. **Treapta T1 ca afirmație verificabilă.** Vectorul pe care agentul îl
+   trimite e calculat de același cod pe care serverul îl va rula pe fișierul
    întreg la T3, cu aceiași octeți pe Windows și pe Linux, iar citirea lui
    respinge orice valoare pe care extractorul cinstit n-ar putea-o produce.
    Ce spune agentul la T1 se poate verifica, nu doar crede.
@@ -512,22 +525,20 @@ cunoscută:
 
 ## Ce urmează
 
-**Treapta T1, legată de capăt la capăt.** Regulile sunt în `PROTOCOL.md`, iar
-vectorul îl calculează deja `pdp/`. Oracolul, adică verdictul motorului pe
-fișierul întreg pentru fiecare conținut din corpus, e calculat și publicat în
+**Treapta T3.** Rămâne trimiterea fișierului întreg, când T1 nu poate decide.
+Regulile sunt în `PROTOCOL.md`. `collect_file_path`, din directiva de heartbeat, e un
+câmp nefolosit.
+
+**T1, măsurată pe parc.** Canalul e probat doar local. Lipsește o rulare pe mașinile
+virtuale, cu predicțiile scrise înainte.
+
+Ce s-a hotărât până acum vine din testele offline. Oracolul, adică verdictul motorului
+pe fișierul întreg pentru fiecare conținut din corpus, e calculat și publicat în
 [edr-server](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/oracol-1-rezultate.md).
 Testul offline după criteriul din `PROTOCOL.md` §2.4 a păstrat T1 pe scară și a
 scos T2. O [comparație](https://github.com/ZiGabiZi/edr-server/blob/main/measurements/yara-agent-1-rezultate.md)
 a măsurat și varianta în care agentul ar rula regulile YARA; ele rămân pe server,
-ca un `nedetectat` să fie verificat, nu crezut. Rămân, în ordine:
-
-1. canalul prin care serverul cere vectorul și agentul îl trimite, într-o versiune
-   nouă a contractului de fir; calculul la cerere e gata;
-2. trimiterea fișierului întreg la T3, când T1 nu poate decide.
-
-Serverul decide deja, în banda minimă, care fișiere ar escalada, dar nu cere
-nimic, iar canalul există doar ca formă: `collect_file_path` în directiva de
-heartbeat, pe care agentul nu o tratează.
+ca un `nedetectat` să fie verificat, nu crezut.
 
 **Mai puține evenimente.** Pârghia rămasă nu mai e dimensiunea unui eveniment,
 ci câte se emit: un fișier scris de zece ori produce zece evenimente cu zece
