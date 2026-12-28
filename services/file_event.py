@@ -46,6 +46,11 @@ def normalize_file_path(file_path: str) -> str:
     return os.path.abspath(file_path)
 
 
+def event_path(file_path: str) -> str:
+    """Calea în forma din eveniment: absolută și codată."""
+    return encode_path(normalize_file_path(file_path))
+
+
 def build_file_event_payload(
     agent_id: str,
     event_type: str,
@@ -130,7 +135,7 @@ def build_file_event_payload(
 
     current_time = datetime.now(timezone.utc).isoformat()
     event_time = occurred_at or current_time
-    encoded_path = encode_path(normalize_file_path(file_path))
+    encoded_path = event_path(file_path)
 
     # description NU se emite pentru evenimentele de fișier, deliberat.
     #

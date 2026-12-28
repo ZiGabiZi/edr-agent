@@ -48,6 +48,9 @@ Alegeri de implementare:
     - Aceeași bază ține și fișierele raportate (services/reported_events.py),
       din care agentul răspunde când serverul cere mai multe dovezi. Fiecare
       schimbare a cozii și starea rândului ei intră în aceeași tranzacție.
+    - La fel, evidența fișierelor știute (services/known_files.py): ultimul
+      rezultat raportat la fiecare cale, după care se recunoaște un fișier
+      neschimbat.
     - Răspunsurile la cererile de dovezi stau tot aici, în tabela lor
       (services/answer_queue.py), și nu ocupă loc în coada de evenimente.
 """
@@ -61,7 +64,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
-from services import answer_queue
+from services import answer_queue, known_files
+from services.file_event import event_path
+from services.known_files import ChangeMarks, KnownFile
 from services.reported_events import (
     DEFAULT_MAX_REPORTED_ROWS,
     ReportedEvent,
@@ -140,6 +145,7 @@ class EventSpool:
         self._connection.execute("PRAGMA synchronous=FULL")
         self._connection.execute(self._SCHEMA)
         self._reported.create_schema(self._connection)
+        known_files.create_schema(self._connection)
         answer_queue.create_schema(self._connection)
         now = self._clock()
         self._reported.remove_expired(self._connection, now, limit=-1)
@@ -150,7 +156,9 @@ class EventSpool:
         self._connection.commit()
         self._reported.load_totals(self._connection)
 
-    def enqueue(self, event_payload: Dict[str, Any]) -> None:
+    def enqueue(
+        self, event_payload: Dict[str, Any], marks: Optional[ChangeMarks] = None
+    ) -> None:
         """
         Persistă un eveniment în coadă. Operație strict locală (disc).
 
@@ -158,7 +166,9 @@ class EventSpool:
         watchdog, deoarece nu implică I/O de rețea.
 
         Un eveniment cu amprentă primește și un rând în tabela fișierelor
-        raportate, în aceeași tranzacție.
+        raportate. Rezultatul oricărui eveniment de fișier devine ultimul știut la
+        calea lui. Totul intră în aceeași tranzacție. `marks` sunt semnele
+        fișierului din momentul citirii și nu pleacă la server.
         """
         serialized_payload = json.dumps(event_payload, ensure_ascii=False)
 
@@ -173,6 +183,7 @@ class EventSpool:
                     "SELECT last_insert_rowid()"
                 ).fetchone()
                 added = self._reported.add(self._connection, row_id, event_payload, now)
+                known_files.remember(self._connection, row_id, event_payload, marks)
                 dropped = self._evict_oldest_if_full_locked(now)
                 change = self._reported.make_room(self._connection, added, now)
 
@@ -294,7 +305,11 @@ class EventSpool:
 
     def mark_sent(self, row_id: int) -> None:
         """Șterge din coadă un eveniment pe care serverul l-a acceptat (2xx)."""
-        self._remove_event(row_id, self._reported.mark_accepted)
+        self._remove_event(row_id, self._accept)
+
+    def _accept(self, connection: sqlite3.Connection, row_id: int, now: float) -> None:
+        self._reported.mark_accepted(connection, row_id, now)
+        known_files.confirm(connection, row_id)
 
     def mark_rejected(self, row_id: int) -> None:
         """Șterge din coadă un eveniment pe care serverul l-a respins definitiv."""
@@ -370,6 +385,19 @@ class EventSpool:
                 )
             except sqlite3.Error as error:
                 raise EventSpoolError(f"Could not read reported files: {error}") from error
+
+    def known_file(self, file_path: str) -> Optional[KnownFile]:
+        """
+        Ultimul rezultat raportat la calea dată, sau None dacă trebuie raportat.
+
+        file_path e calea reală, ca la build_file_event_payload(). None înseamnă și
+        un fișier al cărui eveniment s-a pierdut înainte să ajungă la server.
+        """
+        with self._lock:
+            try:
+                return known_files.find(self._connection, event_path(file_path))
+            except sqlite3.Error as error:
+                raise EventSpoolError(f"Could not read known files: {error}") from error
 
     def reported_removed_early(self) -> int:
         """Câte rânduri s-au șters din cauza plafonului, de când există baza."""
